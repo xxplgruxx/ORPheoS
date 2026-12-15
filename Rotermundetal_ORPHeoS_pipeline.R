@@ -5,13 +5,15 @@
 # =============================================================================
 #
 # This script reproduces every analysis, table and figure reported in the
-# manuscript and its supplement from the curated baseline data set
-# (ORPheoS_Baseline_Curated.feather), which is created by
-# EMA4Stroke_ORPheoS_Preprocessing.R from the study data.
+# manuscript and its supplement from one analysis data set
+# (ORPheoS_Baseline_Curated.feather) with one row per analysed participant;
+# its required structure is specified in Section 0.1.
 #
-# Usage: set data_dir in Section 0.1 to the folder containing the curated data
-# set and run the script from top to bottom. All output is written to the
-# subfolder "output" of data_dir.
+# Usage: set data_dir in Section 0.1 to the folder containing the data set
+# and run the script from top to bottom. All output is written to the
+# subfolder "output" of data_dir. The post hoc DRT sensitivity analysis
+# (Supplementary Table 20) needs two runs: first with
+# DRT_MODE = "exclude_below_chance", then with DRT_MODE = "all" (Section 0.2).
 #
 # Figures reported in the manuscript and Supplementary Information are
 # exported to npj Digital Medicine / Nature Portfolio specifications (see
@@ -24,9 +26,10 @@
 # Sections follow the order of the manuscript:
 #
 #   0  Configuration, packages and helper functions
-#   1  Data import (curated data set)
+#   1  Data import
 #   2  Task scoring (Methods: Psychometric analyses; Results)
-#   3  Analysed sample (Results: Sample characteristics; Supplementary Figure 1; Suppl. Tables 1-3)
+#   3  Analysed sample and data quality (Results: Sample characteristics;
+#      Supplementary Figures 1 and 5; Suppl. Tables 1-3 and 19)
 #   4  Item-bank properties (Suppl. Tables 5-6; Suppl. Figures 3-4)
 #   5  Differential item functioning (Suppl. Tables 7-8)
 #   6  Reliability and standard error of measurement (Suppl. Table 2)
@@ -34,7 +37,8 @@
 #   8  Convergent and divergent validity (Figure 2; Suppl. Table 16)
 #   9  Exploratory criterion validity (Suppl. Table 17)
 #   10 Structural validity: S-1 bifactor model (Figure 4; Suppl. Table 18)
-#   11 Export of all reported tables (HTML overview)
+#   11 Key results, DRT sensitivity comparison (Suppl. Table 20) and export
+#      of all reported tables (HTML overview)
 #
 # Terminology used in object names:
 #   Patient / Control      group membership
@@ -53,17 +57,64 @@
 # 0. CONFIGURATION
 # =============================================================================
 # --- 0.1 Data location -------------------------------------------------------
-# The curated data set contains one row per analysed participant (234
-# patients, 280 controls) with all variables used here: group and control
-# recruitment phase, demographics, clinical variables, item responses and the
-# SART-ED trials in wide format. Participant exclusions and harmonisation are
-# done in EMA4Stroke_ORPheoS_Preprocessing.R.
+# Expected input: ORPheoS_Baseline_Curated.feather, one row per analysed
+# participant (234 patients, 280 controls: everyone with at least one GRT,
+# DRT, PAL or CI response or at least one SART-ED trial), study ID unique.
+# Tasks or items not administered are NA.
+# Row order: the reported results were computed with the rows in the order
+# of the analysis data set. The multiple imputation (Section 7.5) and the
+# bootstrap confidence intervals that follow it draw random numbers per row,
+# so the same row order is needed to reproduce their values exactly.
+# Variables:
+#
+#   Identification and group
+#     SERIAL              study ID (character)
+#     Group               "Patient" or "Control"
+#     Phase               control recruitment phase, "Phase1" or "Phase2";
+#                         NA for patients
+#   Demographics (both groups)
+#     age                 years
+#     sex                 1 = female, 2 = male, 3 = diverse (or text labels)
+#     school              1 = no degree, 2 = Realschule, 3 = Hauptschule,
+#                         4 = Abitur (or text labels)
+#                         (Phase-1 controls answered a questionnaire with
+#                         other codes for sex and school -- sex 1 = male,
+#                         2 = female; school 2 = Hauptschule, 3 = Realschule --
+#                         their values must be recoded to the codes above or
+#                         given as text labels.)
+#     handedness          1 = right, 2 = left, 3 = ambidextrous (or text)
+#     height, weight      m or cm; kg (decimal comma allowed)
+#     education_in_years, occupation, exercise, sleep_avg, sleep_last_night
+#     CM_*                comorbidity indicators (1 = present); CM_None ignored
+#   Clinical variables (patients)
+#     BQ30                number of strokes (1-4, 5 = five or more)
+#     days_admission_to_test  calendar days from hospital admission to the
+#                         first ORPheoS session (day of admission = 0);
+#                         values outside 0-30 days set to NA as implausible
+#     has_aetiology       TRUE if clinical data are available
+#     NIHSS_score         NIHSS total score
+#     Hemisphere_clean    lesion side: "Left", "Right", "Bilateral" or NA
+#     haemorrhagic        TRUE = haemorrhagic, FALSE = ischaemic stroke
+#     Loc_Anterior, Loc_Posterior, Loc_Media   lesion location (logical)
+#     MC01_01 ... MC01_nn MoCA item scores (sum = total score, 0-30)
+#   Item responses
+#     GRT1 ... GRT59      1 = correct, 0 = incorrect
+#     DRT1 ... DRT40      1 = key chosen, 0 = another object chosen,
+#                         2 = "object unknown" chosen
+#     PALV<v>L<l>         proportion (or percent) correct in PAL version v
+#                         (1-4) at level l (1-5; 2, 3, 4, 6, 8 pairs)
+#     CI_<testlet>_<section>_<item>   raw CI response codes; testlet 1-9,
+#                         section AB, AC or AD
+#     SART_T<nnn>_GoNoGo, SART_T<nnn>_Face, SART_T<nnn>_Correct, SART_T<nnn>_RT
+#                         SART-ED trial nnn (001-200): 1 = Go, 0 = No-Go;
+#                         0 = no distractor face, otherwise face present;
+#                         1 = correct response; reaction time in ms
+#                         (phase-1 controls: NA, no trial-level data)
 data_dir <- "path/to/data"   # folder containing ORPheoS_Baseline_Curated.feather
 
 curated_file <- file.path(data_dir, "ORPheoS_Baseline_Curated.feather")
-if (!file.exists(curated_file)) stop(sprintf("Curated data set not found at:\n  %s\nSet data_dir in Section 0.1.", curated_file))
+if (!file.exists(curated_file)) stop(sprintf("Data set not found at:\n  %s\nSet data_dir in Section 0.1.", curated_file))
 output_dir <- file.path(data_dir, "output")
-dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
 
 # --- 0.2 Run-time switches ----------------------------------------------------
 # The three analyses below dominate the run time (repeated IRT model fits).
@@ -73,6 +124,24 @@ RUN_DIF_ANALYSIS           <- TRUE   # Supplementary Tables 7-8
 RUN_LATENT_MEAN_ROBUSTNESS <- TRUE   # Supplementary Table 10
 RUN_INTERCHANGEABILITY     <- TRUE   # Supplementary Table 6 (random item halves)
 
+# DRT analysis mode:
+# "all"                   reported analysis: all DRT data.
+# "exclude_below_chance"  post hoc sensitivity analysis (Supplementary Table
+#                         20): the DRT responses of phase-2 controls whose d'
+#                         over all administered DRT items is <= -1 are set to
+#                         missing before item selection and calibration; all
+#                         other tasks are unchanged. Results are written to the
+#                         subfolder output/Sensitivity_DRT_ExclBelowChance.
+# Run "exclude_below_chance" first, then "all": the main run reads the
+# sensitivity run's key results to build Supplementary Table 20.
+DRT_MODE                <- "all"
+DRT_BELOW_CHANCE_DPRIME <- -1
+stopifnot(DRT_MODE %in% c("all", "exclude_below_chance"))
+output_dir_main <- output_dir
+sens_dir_name   <- "Sensitivity_DRT_ExclBelowChance"
+if (DRT_MODE != "all") output_dir <- file.path(output_dir_main, sens_dir_name)
+dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+
 # --- 0.3 Packages -------------------------------------------------------------
 # DiagrammeR and DiagrammeRsvg are only needed to render the participant flow
 # diagram; without them the diagram is written as DOT source.
@@ -80,7 +149,7 @@ packages <- c(
   "readr", "dplyr", "tidyr", "stringr", "purrr", "tibble",
   "arrow", "ggplot2", "GGally",
   "mirt", "TAM", "psych", "GPArotation", "Gifi", "lavaan",
-  "lme4", "effsize", "rlang", "rsvg"
+  "lme4", "effsize", "mice", "rlang", "rsvg"
 )
 missing_packages <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
 if (length(missing_packages)) {
@@ -93,10 +162,11 @@ invisible(lapply(packages, library, character.only = TRUE))
 set.seed(20260821)
 
 # --- 0.4 Plot settings and helper functions ----------------------------------
-# assign_group(), assign_control_phase()
-#                       Group and control recruitment phase per study ID,
-#                       looked up from the curated data set (defined in
-#                       Section 1, after loading).
+# assign_group(), assign_control_phase(), assign_cohort()
+#                       Group, control recruitment phase and cohort
+#                       (Patient / Phase1 / Phase2) per study ID, looked up
+#                       from the data set (defined in Section 1, after
+#                       loading).
 # rasch_theta_eap()     EAP ability estimates from a unidimensional Rasch model
 #                       (used for split-half parcels).
 # iterative_mnsq_trim() Iterative item-fit trimming: the item with the largest
@@ -293,7 +363,7 @@ spearman_brown <- function(x, y) {
 }
 
 # =============================================================================
-# 1. DATA IMPORT (CURATED DATA SET)
+# 1. DATA IMPORT
 # =============================================================================
 # One row per analysed participant. Group and control recruitment phase are
 # stored explicitly; the functions below look them up by study ID.
@@ -307,6 +377,7 @@ group_lookup <- stats::setNames(df$Group, df$SERIAL)
 phase_lookup <- stats::setNames(df$Phase, df$SERIAL)
 assign_group         <- function(serial) unname(group_lookup[as.character(serial)])
 assign_control_phase <- function(serial, group = NULL) unname(phase_lookup[as.character(serial)])
+assign_cohort        <- function(serial) dplyr::if_else(assign_group(serial) == "Patient", "Patient", assign_control_phase(serial))
 
 # Clinical variables of patients with an entry in the aetiology file.
 stroke_aetiology <- if ("has_aetiology" %in% names(df)) {
@@ -423,11 +494,12 @@ grt_reliability_sb <- spearman_brown(grt_parcels$GRT_A, grt_parcels$GRT_B)
 # =============================================================================
 # 2.2 DRT -- DELAYED RECOGNITION TASK (two dimensions)
 # =============================================================================
+# Raw codes: 1 = key chosen, 0 = another (wrong) object, 2 = "object unknown".
 # Responses are dichotomised (1 = correct; codes 0 and 2 = incorrect). The
 # DRT is two-dimensional: trials with a previously seen target measure
 # familiarity-based recognition (Fam); trials with novel objects only,
-# requiring the 'object unknown' response, measure recollection-based
-# discrimination (Recoll).
+# requiring the 'object unknown' response (key, coded 1), measure
+# recollection-based discrimination (Recoll).
 # Item assignment follows the task design. An exploratory two-dimensional 2PL
 # model (oblimin rotation) screens item salience (largest absolute loading
 # >= .30) and identifies items whose empirical loading contradicts their
@@ -441,8 +513,54 @@ df[drt_cols_raw] <- lapply(df[drt_cols_raw], function(v) suppressWarnings(as.num
 is_012 <- function(x) { ux <- unique(na.omit(x)); length(ux) > 0 && all(ux %in% c(0, 1, 2)) }
 drt_cols <- drt_cols_raw[vapply(df[drt_cols_raw], is_012, logical(1))]
 
+# Designed dimension of each item: 1 = previously studied target (Fam),
+# 2 = novel lure (Recoll). Looked up by item number.
+drt_true_dimension <- c(
+  DRT1=2, DRT2=1, DRT3=1, DRT4=2, DRT5=2, DRT6=2, DRT7=2, DRT8=1, DRT9=2, DRT10=1,
+  DRT11=2, DRT12=1, DRT13=2, DRT14=1, DRT15=2, DRT16=1, DRT17=2, DRT18=2, DRT19=1, DRT20=1,
+  DRT21=1, DRT22=2, DRT23=2, DRT24=1, DRT25=2, DRT26=1, DRT27=2, DRT28=2, DRT29=1, DRT30=1,
+  DRT31=2, DRT32=1, DRT33=2, DRT34=1, DRT35=2, DRT36=2, DRT37=1, DRT38=2, DRT39=1, DRT40=2
+)
+drt_design_dim <- function(items) unname(drt_true_dimension[paste0("DRT", as.integer(gsub("\\D", "", items)))])
+
 drt_patients <- dplyr::filter(df, Group == "Patient")
 drt_controls  <- dplyr::filter(df, Group == "Control")
+
+# Below-chance flag of phase-2 controls (DRT_MODE, Section 0.2): d' over all
+# administered items, scored by design and computed before item selection, so
+# the flag does not depend on the retained item pool. Hit = key chosen on a
+# target item; false alarm = any response other than the key ("object
+# unknown") on a lure item; log-linear correction (Hautus, 1995).
+drt_bc_pre <- local({
+  dims <- drt_design_dim(drt_cols)
+  M  <- as.matrix(drt_controls[, drt_cols, drop = FALSE])
+  M1 <- M[, dims %in% 1, drop = FALSE]; M2 <- M[, dims %in% 2, drop = FALSE]
+  tibble::tibble(
+    SERIAL = drt_controls$SERIAL,
+    cohort = assign_control_phase(drt_controls$SERIAL),
+    n_old  = rowSums(!is.na(M1)), n_hit = rowSums(!is.na(M1) & M1 == 1),
+    n_new  = rowSums(!is.na(M2)), n_fa  = rowSums(!is.na(M2) & M2 != 1)
+  ) %>% dplyr::mutate(
+    HR  = (n_hit + 0.5) / (n_old + 1), FAR = (n_fa + 0.5) / (n_new + 1),
+    d_prime = stats::qnorm(HR) - stats::qnorm(FAR),
+    below_chance = n_old > 0 & n_new > 0 & d_prime <= DRT_BELOW_CHANCE_DPRIME
+  )
+})
+drt_bc_pre_ids    <- drt_bc_pre$SERIAL[drt_bc_pre$cohort %in% "Phase2" & drt_bc_pre$below_chance]
+drt_p2_with_data  <- sum(drt_bc_pre$cohort %in% "Phase2" & rowSums(!is.na(drt_controls[, drt_cols, drop = FALSE])) > 0)
+drt_mode_excluded <- if (DRT_MODE == "exclude_below_chance") drt_bc_pre_ids else character(0)
+drt_controls[drt_controls$SERIAL %in% drt_mode_excluded, drt_cols] <- NA
+drt_mode_table <- tibble::tibble(
+  DRT_MODE = DRT_MODE,
+  below_chance_threshold = DRT_BELOW_CHANCE_DPRIME,
+  phase2_controls_with_DRT_data = drt_p2_with_data,
+  phase2_below_chance_all_items = length(drt_bc_pre_ids),
+  phase1_controls_below_chance_all_items = sum(drt_bc_pre$cohort %in% "Phase1" & drt_bc_pre$below_chance),
+  DRT_responses_set_missing_n = length(drt_mode_excluded)
+)
+cat(sprintf("[DRT] DRT_MODE = %s: %d of %d phase-2 controls with DRT data have d' <= %.1f over all administered items; DRT responses set to missing for %d participant(s).\n",
+            DRT_MODE, length(drt_bc_pre_ids), drt_p2_with_data, DRT_BELOW_CHANCE_DPRIME, length(drt_mode_excluded)))
+
 drt_common   <- get_union_items(drt_patients, drt_controls, drt_cols)
 drt_combined <- dplyr::bind_rows(
   dplyr::select(drt_patients, SERIAL, dplyr::all_of(drt_common)),
@@ -475,15 +593,6 @@ rownames(drt_loadmat) <- colnames(drt_Y_fit)
 
 drt_maxdim <- apply(abs(drt_loadmat), 1, which.max)
 drt_maxval <- apply(abs(drt_loadmat), 1, max)
-
-drt_true_dimension <- c(
-  DRT1=2, DRT2=1, DRT3=1, DRT4=2, DRT5=2, DRT6=2, DRT7=2, DRT8=1, DRT9=2, DRT10=1,
-  DRT11=2, DRT12=1, DRT13=2, DRT14=1, DRT15=2, DRT16=1, DRT17=2, DRT18=2, DRT19=1, DRT20=1,
-  DRT21=1, DRT22=2, DRT23=2, DRT24=1, DRT25=2, DRT26=1, DRT27=2, DRT28=2, DRT29=1, DRT30=1,
-  DRT31=2, DRT32=1, DRT33=2, DRT34=1, DRT35=2, DRT36=2, DRT37=1, DRT38=2, DRT39=1, DRT40=2
-)
-
-drt_design_dim <- function(items) unname(drt_true_dimension[paste0("DRT", as.integer(gsub("\\D", "", items)))])
 
 drt_salient <- rownames(drt_loadmat)[drt_maxval >= 0.30]
 drt_Fam_items <- drt_salient[drt_design_dim(drt_salient) %in% 1]
@@ -588,12 +697,38 @@ drt_Recoll_parcels <- tibble::tibble(SERIAL = drt_X$SERIAL, DRT_Recoll_A = drt_R
 drt_Recoll_reliability_sb <- spearman_brown(drt_Recoll_parcels$DRT_Recoll_A, drt_Recoll_parcels$DRT_Recoll_B)
 cat(sprintf("[DRT Recoll] Split-half reliability (Spearman-Brown corrected) = %.3f\n", drt_Recoll_reliability_sb))
 
+# Signal detection indices per person (used in Sections 3.7, 7.3 and 7.6;
+# definitions in Section 7.6).
+drt_hits_Fam <- as.matrix(drt_Y_bin_rm[, drt_final_Fam, drop = FALSE])
+drt_hits_Recoll <- as.matrix(drt_Y_bin_rm[, drt_final_Recoll, drop = FALSE])
+
+drt_sdt <- tibble::tibble(
+  SERIAL         = drt_X$SERIAL,
+  n_Fam          = rowSums(!is.na(drt_hits_Fam)),
+  n_hits         = rowSums(!is.na(drt_hits_Fam) & drt_hits_Fam == 1),
+  n_Recoll       = rowSums(!is.na(drt_hits_Recoll)),
+  n_false_alarms = rowSums(!is.na(drt_hits_Recoll) & drt_hits_Recoll == 0)
+) %>%
+  dplyr::filter(n_Fam > 0, n_Recoll > 0) %>%
+  dplyr::mutate(
+    HR_corrected  = (n_hits + 0.5) / (n_Fam + 1),
+    FAR_corrected = (n_false_alarms + 0.5) / (n_Recoll + 1),
+    z_HR          = stats::qnorm(HR_corrected),
+    z_FAR         = stats::qnorm(FAR_corrected),
+    d_prime       = z_HR - z_FAR,
+    criterion_c   = -0.5 * (z_HR + z_FAR),
+    Group         = assign_group(SERIAL)
+  )
+
+
 # =============================================================================
 # 2.3 PAL -- PAIRED ASSOCIATION LEARNING (associative memory)
 # =============================================================================
 # Performance per difficulty level (2, 3, 4, 6, 8 pairs) is the percentage of
 # correct placements, recoded to ordered categories 0-10. A failed level is
-# propagated to all higher levels, as the adaptive task ends there.
+# propagated to all higher levels, as the adaptive task ends there. A failed
+# level followed by an administered level scored > 0 is contradictory (the
+# task ends after a failed level); that failed level is set to missing.
 # Dimensionality: nonlinear principal component analysis for ordinal data
 # (Gifi::princals). Model: partial credit model (Rasch family; generalised
 # partial credit model with slopes constrained equal), compared with the graded
@@ -617,6 +752,12 @@ pal_scale_max <- suppressWarnings(max(as.matrix(pal_X[pal_level_names]), na.rm =
 if (is.finite(pal_scale_max) && pal_scale_max > 1.5) pal_X[pal_level_names] <- pal_X[pal_level_names] / 100
 
 propagate_failure <- function(vec) {
+  repeat {   # contradictory failed level -> missing
+    f <- which(!is.na(vec) & vec == 0)
+    if (!length(f) || min(f) == length(vec)) break
+    later <- vec[(min(f) + 1):length(vec)]
+    if (any(!is.na(later) & later > 0)) vec[min(f)] <- NA else break
+  }
   fail_idx <- which(!is.na(vec) & vec == 0)
   if (length(fail_idx) > 0) {
     first_fail <- min(fail_idx)
@@ -624,6 +765,11 @@ propagate_failure <- function(vec) {
   }
   vec
 }
+
+pal_n_contradictory <- sum(apply(as.matrix(pal_X[pal_level_names]), 1, function(v) {
+  f <- which(!is.na(v) & v == 0); length(f) > 0 && min(f) < length(v) && any(!is.na(v[(min(f) + 1):length(v)]) & v[(min(f) + 1):length(v)] > 0)
+}))
+cat(sprintf("[PAL] %d participant(s) with a failed level followed by an administered level scored > 0 (failed level set to missing).\n", pal_n_contradictory))
 
 pal_Y_raw <- pal_X %>% dplyr::select(dplyr::all_of(pal_level_names)) %>% apply(1, propagate_failure) %>% t() %>% as.data.frame()
 
@@ -713,9 +859,9 @@ pal_reliability_sb <- spearman_brown(pal_parcels$PAL_A, pal_parcels$PAL_B)
 # Item format: nine five-item testlets; baseline recall (A-C pairs) and recall
 # under interference (A-D pairs) are modelled as two correlated dimensions in a
 # two-dimensional Rasch model (TAM).
-# Item fit: as for GRT and DRT, the misfitting item (Infit or Outfit MNSQ
-# outside 0.5-1.5) with the largest deviation from 1 is removed and the model
-# refitted, one item at a time, until all retained items fit.
+# Item fit: items with Infit or Outfit MNSQ outside 0.5-1.5 in the joint
+# model are removed and the model refitted; this is repeated until all
+# retained items fit (at most 10 rounds).
 # Score: interference recall residualised on baseline recall via the latent
 # regression slope (latent covariance / latent baseline variance). Weighted
 # likelihood estimates (WLE) are used because, unlike EAP estimates, they are
@@ -723,8 +869,13 @@ pal_reliability_sb <- spearman_brown(pal_parcels$PAL_A, pal_parcels$PAL_B)
 # which is a prerequisite for residualising one score on another under planned
 # missingness.
 # Model comparison: 2D vs. 1D model (AIC/BIC; Supplementary Table 5).
-# Parcels: matched baseline/interference item pairs are split into odd and even
-# pairs; each half is scaled and residualised exactly like the full score.
+# Parcels: item-level difference scores (A-D minus A-C) of matched item
+# pairs, rescaled to 0-10 and split into odd and even pairs; each half is
+# scaled with a unidimensional Rasch (partial credit) model.
+
+# Quasi-Monte-Carlo integration and random starts make the CI calibration
+# depend on the random number stream; the seed keeps it reproducible.
+set.seed(20260822)
 
 ci_cols <- grep("^CI_", names(df), value = TRUE)
 ci_long <- df %>%
@@ -763,28 +914,16 @@ ci_fit_init <- TAM::tam.fit(ci_mod_init, progress = FALSE)
 
 ci_pair_key <- function(items) sub("^(AC|AD)_", "", items)
 
-# Iterative item-fit trimming as for GRT and DRT: the misfitting item with the
-# largest deviation of Infit or Outfit MNSQ from 1 is removed and the
-# two-dimensional model refitted, until all retained items fit.
-ci_mat_trim   <- ci_mat
-ci_drop_items <- character(0)
-ci_fit_it     <- ci_fit_init
-repeat {
-  mis <- ci_fit_it$itemfit %>% dplyr::filter(Outfit > 1.5 | Outfit < 0.5 | Infit > 1.5 | Infit < 0.5)
-  if (nrow(mis) == 0) break
-  worst <- as.character(mis$parameter[which.max(pmax(abs(mis$Infit - 1), abs(mis$Outfit - 1)))])
-  ci_drop_items <- c(ci_drop_items, worst)
-  ci_mat_trim <- ci_mat_trim[, colnames(ci_mat_trim) != worst, drop = FALSE]
-  if (min(sum(grepl("^AC", colnames(ci_mat_trim))), sum(grepl("^AD", colnames(ci_mat_trim)))) < 3) {
-    warning("[CI] Item-fit trimming stopped: fewer than 3 items left in one dimension.")
-    break
-  }
+ci_misfit <- function(fit) fit$itemfit %>% dplyr::filter(Outfit > 1.5 | Outfit < 0.5 | Infit > 1.5 | Infit < 0.5)
+ci_mat_trim <- ci_mat[, !(colnames(ci_mat) %in% as.character(ci_misfit(ci_fit_init)$parameter)), drop = FALSE]
+for (ci_iter in 1:10) {
   mod_it <- TAM::tam.mml(resp = ci_mat_trim, Q = ci_Q[colnames(ci_mat_trim), , drop = FALSE], irtmodel = "1PL",
                          control = list(snodes = 1500, qmc = TRUE), verbose = FALSE)
-  ci_fit_it <- TAM::tam.fit(mod_it, progress = FALSE)
+  mis_it <- ci_misfit(TAM::tam.fit(mod_it, progress = FALSE))
+  if (nrow(mis_it) == 0) break
+  ci_mat_trim <- ci_mat_trim[, !(colnames(ci_mat_trim) %in% mis_it$parameter), drop = FALSE]
 }
-cat(sprintf("[CI] Item-fit trimming: %d of %d items retained; removed in order: %s\n",
-            ncol(ci_mat_trim), ncol(ci_mat), if (length(ci_drop_items)) paste(ci_drop_items, collapse = ", ") else "none"))
+cat(sprintf("[CI] Item-fit trimming: %d of %d items retained.\n", ncol(ci_mat_trim), ncol(ci_mat)))
 ci_ac_all <- grep("^AC", colnames(ci_mat_trim), value = TRUE)
 ci_ad_all <- grep("^AD", colnames(ci_mat_trim), value = TRUE)
 ci_paired_keys <- intersect(ci_pair_key(ci_ac_all), ci_pair_key(ci_ad_all))
@@ -845,39 +984,37 @@ cat(sprintf("[CI] Latent AC-AD covariance = %.3f, beta = %.3f. Reliabilities: AC
             ci_latent_cov[1, 2], ci_beta, ci_rel_ac, ci_rel_ad,
             ci_group_comp$g, ci_group_comp$g_ci[1], ci_group_comp$g_ci[2]))
 
-# Split-half parcels of the residualised score: odd vs. even matched item
-# pairs, each half scaled and residualised like the full score.
-ci_pair_keys_final <- sort(unique(ci_pair_key(colnames(ci_mat_final))))
-ci_half_keys <- list(A = ci_pair_keys_final[seq(1, length(ci_pair_keys_final), by = 2)],
-                     B = ci_pair_keys_final[seq(2, length(ci_pair_keys_final), by = 2)])
-ci_half_items <- lapply(ci_half_keys, function(k) intersect(colnames(ci_mat_final), c(paste0("AC_", k), paste0("AD_", k))))
-ci_residual_score <- function(mat) {
-  is_ac <- grepl("^AC", colnames(mat)); is_ad <- grepl("^AD", colnames(mat))
-  has_both <- rowSums(!is.na(mat[, is_ac, drop = FALSE])) > 0 & rowSums(!is.na(mat[, is_ad, drop = FALSE])) > 0
-  out <- rep(NA_real_, nrow(mat))
-  if (sum(has_both) < 10) return(out)
-  mod <- TAM::tam.mml(resp = mat[has_both, , drop = FALSE], Q = ci_Q[colnames(mat), , drop = FALSE],
-                      irtmodel = "1PL", control = list(snodes = 1500, qmc = TRUE), verbose = FALSE)
-  wle <- TAM::tam.wle(mod, progress = FALSE)
-  beta  <- mod$variance[1, 2] / mod$variance[1, 1]
-  alpha <- mean(wle$theta.Dim02, na.rm = TRUE) - beta * mean(wle$theta.Dim01, na.rm = TRUE)
-  out[has_both] <- wle$theta.Dim02 - (alpha + beta * wle$theta.Dim01)
-  out
+# Split-half parcels: difference scores of matched item pairs, odd vs. even.
+ci_ac_items <- grep("^AC", colnames(ci_mat_final), value = TRUE)
+ci_ad_items <- grep("^AD", colnames(ci_mat_final), value = TRUE)
+ci_ac_items <- ci_ac_items[order(ci_pair_key(ci_ac_items))]
+ci_ad_items <- ci_ad_items[order(ci_pair_key(ci_ad_items))]
+stopifnot(identical(ci_pair_key(ci_ac_items), ci_pair_key(ci_ad_items)))
+
+ci_diff <- as.data.frame(ci_mat_final[, ci_ad_items, drop = FALSE] - ci_mat_final[, ci_ac_items, drop = FALSE])
+names(ci_diff) <- sub("^AD", "DIFF", ci_ad_items)
+ci_diff_cols <- names(ci_diff)
+ci_diff_A <- ci_diff_cols[seq(1, length(ci_diff_cols), by = 2)]
+ci_diff_B <- ci_diff_cols[seq(2, length(ci_diff_cols), by = 2)]
+ci_bin_diff <- function(mat, d_min, d_max, nbins = 10L) {
+  mat01 <- (mat - d_min) / (d_max - d_min)
+  mat01[mat01 < 0] <- 0; mat01[mat01 > 1] <- 1
+  as.data.frame(matrix(as.integer(round(mat01 * nbins, 0)), nrow = nrow(mat), ncol = ncol(mat), dimnames = dimnames(mat)))
 }
+ci_diff_range <- range(as.matrix(ci_diff[ci_diff_cols]), na.rm = TRUE)
 ci_parcels <- tibble::tibble(
   SERIAL = rownames(ci_mat_final),
-  CI_A   = ci_residual_score(ci_mat_final[, ci_half_items$A, drop = FALSE]),
-  CI_B   = ci_residual_score(ci_mat_final[, ci_half_items$B, drop = FALSE])
+  CI_A   = rasch_theta_eap(ci_bin_diff(as.matrix(ci_diff[ci_diff_A]), ci_diff_range[1], ci_diff_range[2])),
+  CI_B   = rasch_theta_eap(ci_bin_diff(as.matrix(ci_diff[ci_diff_B]), ci_diff_range[1], ci_diff_range[2]))
 )
 ci_reliability_sb <- spearman_brown(ci_parcels$CI_A, ci_parcels$CI_B)
-cat(sprintf("[CI] Split-half reliability of the residualised score (Spearman-Brown corrected) = %.3f (%d item pairs per half: %d / %d)\n",
-            ci_reliability_sb, length(ci_half_keys$A), length(ci_half_keys$A), length(ci_half_keys$B)))
+cat(sprintf("[CI] Split-half reliability (Spearman-Brown corrected) = %.3f\n", ci_reliability_sb))
 
 # =============================================================================
 # 2.5 SART-ED -- SUSTAINED ATTENTION TO RESPONSE TASK WITH EXTERNAL DISTRACTION
 # =============================================================================
 # Trial-level data (200 trials: 140 Go, 60 No-Go; distractor faces in 60
-# trials) are read from the curated data set (wide format, one set of columns
+# trials) are read from the data set (wide format, one set of columns
 # per trial) and reshaped to long format. Go reaction times outside 150-1500 ms
 # are treated as anticipations or lapses and excluded.
 # Two scores are derived:
@@ -1163,9 +1300,9 @@ moca_impairment_cutoff <- 26
 # 3. ANALYSED SAMPLE (Results: Sample characteristics; Suppl. Figure 1; Suppl. Tables 1-3)
 # =============================================================================
 # 3.1 Analysed sample, item allocation, days since admission, demographics.
-# All participants in the curated data set are analysed (at least one task
-# response). Days from hospital admission to testing and the harmonised
-# demographics are taken from the curated data set.
+# All participants in the data set are analysed (at least one task
+# response). Days from hospital admission to testing and the demographics
+# are taken from the data set (codes as specified in Section 0.1).
 analysed_ids <- df$SERIAL
 cat(sprintf("[Sample] Analysed sample: %d patients, %d controls.\n",
             sum(assign_group(analysed_ids) == "Patient"), sum(assign_group(analysed_ids) == "Control")))
@@ -1302,7 +1439,7 @@ if (!is.null(stroke_aetiology)) {
               loc_n, n_total_patients_with_theta, round(100 * loc_n / n_total_patients_with_theta, 1)))
   print(stroke_characteristics)
 } else {
-  cat("[Stroke aetiology] No aetiology variables in the curated data set -- clinical characteristics skipped.\n")
+  cat("[Stroke aetiology] No aetiology variables in the data set -- clinical characteristics skipped.\n")
 }
 
 # --- 3.3 Participant characteristics (Supplementary Table 1) ----------------
@@ -1478,9 +1615,10 @@ print(participant_characteristics, n = Inf)
 
 # --- 3.4 Score summary tables (Suppl. Tables 2, 4, 5, 9) ---------------------
 # Analysed sample sizes per task and group, item fit before and after
-# trimming, IRT model comparisons, known-groups effect sizes (Holm-corrected
-# across the seven scores), and split-half reliabilities with percentile
-# bootstrap confidence intervals (2,000 resamples of participants).
+# trimming, IRT model comparisons, the interference scores (Results),
+# known-groups effect sizes (Holm-corrected across the seven scores), and
+# split-half reliabilities with percentile bootstrap confidence intervals
+# (2,000 resamples of participants).
 
 sample_size_table <- dplyr::bind_rows(
   grt_scores %>% dplyr::count(Group, name = "N") %>% dplyr::mutate(Task = "GRT", Score = "theta"),
@@ -1505,6 +1643,40 @@ readr::write_csv(model_comparison_table, file.path(output_dir, "SupplTable05_Mod
 
 item_fit_full <- dplyr::bind_rows(item_fit_report)
 readr::write_csv(item_fit_full, file.path(output_dir, "SupplTable04_ItemFit.csv"))
+
+# Item fit before and after trimming side by side, one row per item. "Before"
+# is the first calibration step of the iterative trimming; items removed
+# earlier for secondary loadings (GRT) or design conflicts (DRT) do not enter
+# it. PAL levels were not trimmed.
+item_fit_wide <- item_fit_full %>%
+  dplyr::group_by(Task, Dimension, item) %>%
+  dplyr::mutate(dropped_in_trimming = any(dropped)) %>%
+  dplyr::ungroup() %>%
+  dplyr::select(Task, Dimension, item, stage, difficulty, se, infit, outfit, dropped_in_trimming) %>%
+  tidyr::pivot_wider(names_from = stage, values_from = c(difficulty, se, infit, outfit), names_glue = "{.value}_{stage}") %>%
+  dplyr::mutate(retained = !is.na(infit_after))
+readr::write_csv(item_fit_wide, file.path(output_dir, "SupplTable04_ItemFit_BeforeAfter.csv"))
+
+# Interference scores (Results): correlation of CI baseline (A-C) and
+# interference (A-D) recall before residualisation and of the residualised
+# score with each; distraction effect in the SART-ED models without group.
+interference_scores_table <- local({
+  acc <- summary(fit_go_acc)$coefficients["condition", ]
+  rt  <- summary(fit_go_rt)$coefficients["condition", ]
+  tibble::tibble(
+    statistic = c("CI: r baseline (A-C) with interference recall (A-D), before residualisation",
+                  "CI: r residualised score with observed baseline (A-C)",
+                  "CI: r residualised score with interference recall (A-D)",
+                  "SART-ED: distraction effect on Go log RT (beta)", "SART-ED: distraction effect on Go accuracy (beta, logit)"),
+    estimate = c(cor(ci_theta$Theta_AC, ci_theta$Theta_AD, use = "complete.obs"),
+                 cor(ci_theta$CI_Resilience, ci_theta$Theta_AC, use = "complete.obs"),
+                 cor(ci_theta$CI_Resilience, ci_theta$Theta_AD, use = "complete.obs"),
+                 rt[["Estimate"]], acc[["Estimate"]]),
+    se   = c(NA, NA, NA, rt[["Std. Error"]], acc[["Std. Error"]]),
+    wald = c(NA, NA, NA, rt[["t value"]], acc[["z value"]]),
+    p    = c(NA, NA, NA, NA, acc[["Pr(>|z|)"]]))
+})
+readr::write_csv(interference_scores_table, file.path(output_dir, "Results_InterferenceScores.csv"))
 
 effect_size_table <- dplyr::bind_rows(
   with(grt_group_comp, tibble::tibble(Task = "GRT", Score = "theta", N_ctrl = desc$N[desc$Group == "Control"], N_pat = desc$N[desc$Group == "Patient"], t = t, df = df, p = p, g = g, g_ci_lo = g_ci[1], g_ci_hi = g_ci[2])),
@@ -1556,12 +1728,10 @@ boot_pairs <- list(
   list(sart_parcels$SART_A, sart_parcels$SART_B),
   list(sart_parcels$MS_A, sart_parcels$MS_B)
 )
-for (i in seq_along(boot_pairs)) {
-  ci_vals <- bootstrap_sb_ci(boot_pairs[[i]][[1]], boot_pairs[[i]][[2]])
-  reliability_table$boot_ci_lo[i] <- ci_vals[1]
-  reliability_table$boot_ci_hi[i] <- ci_vals[2]
-}
-readr::write_csv(reliability_table, file.path(output_dir, "SupplTable02_Reliability.csv"))
+# The bootstrap itself runs at the end of Section 7.5, directly after the
+# multiple imputation (as in the analysis run that produced the reported
+# values): mice() sets the random seed (20260823), and the bootstrap draws
+# continue from that state.
 
 # --- 3.5 Attrition: completers vs. non-completers (Supplementary Table 3) ---
 # Completers finished all five tasks (the CI is administered last). Because
@@ -1623,11 +1793,210 @@ readr::write_csv(completer_results, file.path(output_dir, "SupplTable03_Attritio
 cat("[Completers] Completer vs. non-completer comparison on baseline variables (analysed patients only; t and g are non-completers minus completers):\n")
 print(completer_results)
 
-# --- 3.6 Participant flow (Supplementary Figure 1) ---------------------------
-# Screening and enrolment numbers come from the recruitment log; exclusions
-# before the curated data set are reported by
-# EMA4Stroke_ORPheoS_Preprocessing.R (Section 7). All other counts are taken
-# from the data of this run.
+# --- 3.6 Handedness and lesion hemisphere (Results: Sample characteristics) --
+theta_cols_all <- c("theta_GRT", "theta_DRT_Fam", "theta_DRT_Recoll", "theta_PAL",
+                    "theta_CI_resilience", "theta_SART_EI", "theta_SART_MS")
+# Handedness and lesion hemisphere of the analysed patients (patients with at
+# least one ability score), reported in the main text.
+pat_serials <- master_theta$SERIAL[master_theta$Group == "Patient" & rowSums(!is.na(master_theta[, theta_cols_all])) > 0]
+hand_lat_desc <- dplyr::bind_rows(
+  df_handedness %>% dplyr::filter(SERIAL %in% pat_serials) %>%
+    dplyr::count(value = dplyr::coalesce(label, "Missing")) %>% dplyr::mutate(variable = "Handedness"),
+  stroke_aetiology %>% dplyr::filter(SERIAL %in% pat_serials) %>%
+    dplyr::count(value = dplyr::coalesce(Hemisphere_clean, "Missing")) %>% dplyr::mutate(variable = "Lesion hemisphere")
+) %>%
+  dplyr::group_by(variable) %>%
+  dplyr::mutate(pct_of_all = 100 * n / sum(n),
+                pct_of_known = dplyr::if_else(value == "Missing", NA_real_, 100 * n / sum(n[value != "Missing"]))) %>%
+  dplyr::ungroup() %>% dplyr::select(variable, value, n, pct_of_all, pct_of_known)
+readr::write_csv(hand_lat_desc, file.path(output_dir, "Results_Patient_Handedness_Hemisphere.csv"))
+
+# --- 3.7 Data quality by cohort (Supplementary Table 19; Suppl. Figure 5) ---
+# DRT (main run only): sensitivity d' per cohort (patients, phase-1 controls,
+# phase-2 controls); agreement of item proportions correct between cohorts;
+# the phase-2 subgroup with d' <= -1 compared with the rest; proportion
+# correct per item in administration order (Supplementary Figure 5). Phase-2
+# controls completed the DRT in four parts of ten items on consecutive days.
+# Other tasks (GRT, PAL, CI, SART-ED): screen for performance at or below
+# chance, person misfit (Zh), invariant or anticipatory responding, agreement
+# of item difficulties between cohorts, and change over the course of the
+# task. All outputs are aggregated by cohort.
+dq_cor <- function(a, b) { ok <- stats::complete.cases(a, b); if (sum(ok) < 4) NA_real_ else stats::cor(a[ok], b[ok]) }
+dq_item_agreement <- function(pv) {
+  for (cc in c("p_Patient", "p_Phase1", "p_Phase2")) if (!cc %in% names(pv)) pv[[cc]] <- NA_real_
+  tibble::tibble(
+    comparison = c("Phase1 vs Phase2", "Phase1 vs Patient", "Phase2 vs Patient"),
+    n_shared_items = c(sum(stats::complete.cases(pv$p_Phase1, pv$p_Phase2)), sum(stats::complete.cases(pv$p_Phase1, pv$p_Patient)),
+                       sum(stats::complete.cases(pv$p_Phase2, pv$p_Patient))),
+    r_item_p = c(dq_cor(pv$p_Phase1, pv$p_Phase2), dq_cor(pv$p_Phase1, pv$p_Patient), dq_cor(pv$p_Phase2, pv$p_Patient)))
+}
+
+if (DRT_MODE == "all") {
+  drt_diag_long <- drt_X %>%
+    dplyr::mutate(cohort = assign_cohort(SERIAL)) %>%
+    tidyr::pivot_longer(dplyr::all_of(drt_keep_var), names_to = "item", values_to = "code") %>%
+    dplyr::filter(!is.na(code)) %>%
+    dplyr::mutate(design_dim = c("Fam", "Recoll")[drt_design_dim(item)])
+
+  # Agreement of item proportions correct between cohorts.
+  drt_diag_pv <- drt_diag_long %>%
+    dplyr::group_by(cohort, item, design_dim) %>%
+    dplyr::summarise(p = mean(code == 1), .groups = "drop") %>%
+    tidyr::pivot_wider(names_from = cohort, values_from = p, names_prefix = "p_")
+  drt_diag_pv_cor <- purrr::map_dfr(c("Fam", "Recoll", "all"), function(d) {
+    x <- if (d == "all") drt_diag_pv else dplyr::filter(drt_diag_pv, design_dim == d)
+    tibble::tibble(dimension = d,
+                   n_items_both_control_phases = sum(stats::complete.cases(x$p_Phase1, x$p_Phase2)),
+                   r_Phase1_Phase2 = dq_cor(x$p_Phase1, x$p_Phase2),
+                   r_Phase1_Patient = dq_cor(x$p_Phase1, x$p_Patient),
+                   r_Phase2_Patient = dq_cor(x$p_Phase2, x$p_Patient))
+  })
+
+  # Person-level d', hit rate and correct-rejection rate by cohort.
+  drt_diag_dprime <- drt_sdt %>%
+    dplyr::mutate(cohort = assign_cohort(SERIAL), HR = n_hits / n_Fam, CR = 1 - n_false_alarms / n_Recoll)
+  drt_diag_dprime_summary <- drt_diag_dprime %>%
+    dplyr::group_by(cohort) %>%
+    dplyr::summarise(n = dplyr::n(), mean_d = mean(d_prime), median_d = stats::median(d_prime),
+                     q10 = stats::quantile(d_prime, .10), q25 = stats::quantile(d_prime, .25),
+                     q75 = stats::quantile(d_prime, .75), q90 = stats::quantile(d_prime, .90),
+                     prop_d_le0 = mean(d_prime <= 0), mean_HR = mean(HR), mean_CR = mean(CR),
+                     r_HR_CR = stats::cor(HR, CR), .groups = "drop")
+
+  # Below-chance subgroup of phase-2 controls (d' <= -1 on the final items).
+  drt_bc <- drt_diag_dprime %>%
+    dplyr::mutate(below_chance = d_prime <= -1,
+                  flag_band = cut(d_prime, c(-Inf, -1.5, -1, -0.5, 0, Inf),
+                                  labels = c("<= -1.5", "(-1.5, -1]", "(-1, -0.5]", "(-0.5, 0]", "> 0")))
+  drt_bc_counts <- drt_bc %>% dplyr::count(cohort, flag_band) %>%
+    tidyr::pivot_wider(names_from = flag_band, values_from = n, values_fill = 0)
+  drt_bc_rest <- drt_bc %>%
+    dplyr::mutate(set = dplyr::case_when(cohort == "Phase2" & below_chance ~ "Phase2 below chance (d' <= -1)",
+                                         cohort == "Phase2" ~ "Phase2 rest", TRUE ~ cohort)) %>%
+    dplyr::group_by(set) %>%
+    dplyr::summarise(n = dplyr::n(), mean_d = mean(d_prime), median_d = stats::median(d_prime),
+                     mean_HR = mean(HR), mean_FAR = mean(1 - CR), .groups = "drop")
+  drt_bc_ids <- drt_bc$SERIAL[drt_bc$cohort == "Phase2" & drt_bc$below_chance]
+  drt_bc_items <- drt_diag_long %>%
+    dplyr::mutate(set = dplyr::case_when(SERIAL %in% drt_bc_ids ~ "P2_below", cohort == "Phase2" ~ "P2_rest", TRUE ~ cohort)) %>%
+    dplyr::group_by(item, design_dim, set) %>%
+    dplyr::summarise(p = mean(code == 1), .groups = "drop") %>%
+    tidyr::pivot_wider(names_from = set, values_from = p) %>%
+    dplyr::mutate(item_num = as.integer(gsub("\\D", "", item))) %>% dplyr::arrange(item_num)
+  readr::write_csv(drt_diag_dprime_summary, file.path(output_dir, "SupplTable19_DRT_Dprime_ByCohort.csv"))
+  readr::write_csv(drt_diag_pv_cor,         file.path(output_dir, "SupplTable19_DRT_ItemAgreement.csv"))
+  readr::write_csv(drt_bc_counts,           file.path(output_dir, "SupplTable19_DRT_DprimeBands.csv"))
+  readr::write_csv(drt_bc_rest,             file.path(output_dir, "SupplTable19_DRT_BelowChanceSubgroup.csv"))
+  readr::write_csv(drt_bc_items,            file.path(output_dir, "SupplTable19_DRT_ItemPValues_ByCohort.csv"))
+
+  # Supplementary Figure 5. Original layout: 11 x 7 in; drawn at 183 mm width.
+  k_s5 <- npj_k(11)
+  fig_s5 <- drt_bc_items %>%
+    tidyr::pivot_longer(-c(item, design_dim, item_num), names_to = "set", values_to = "p") %>%
+    dplyr::mutate(set = factor(set, levels = c("Patient", "Phase1", "P2_rest", "P2_below"),
+                               labels = c("Patients", "Phase 1 controls", "Phase 2 controls, d′ > −1", "Phase 2 controls, d′ ≤ −1")),
+                  design_dim = factor(design_dim, levels = c("Fam", "Recoll"),
+                                      labels = c("Target items (familiarity-based recognition)", "Novel lure items (recollection-based discrimination)"))) %>%
+    ggplot(aes(x = item_num, y = p, colour = set)) +
+    geom_line(linewidth = 0.5 * k_s5) + geom_point(size = 1.5 * k_s5) +
+    facet_wrap(~ design_dim, ncol = 1) + scale_x_continuous(breaks = 1:40) +
+    labs(x = "DRT item number (administration order)", y = "Proportion correct", colour = NULL) +
+    theme_corr_npj(k_s5) + theme(legend.position = "bottom", axis.text.x = element_text(size = NPJ_FONT_MIN_PT))
+  save_npj(fig_s5, "SupplFigure5_DRT_ItemPValues_ByCohort", height_mm = 7 * 25.4 * k_s5)
+}
+
+# GRT: accuracy against chance (1/8), person fit, agreement of item
+# difficulties between cohorts, and proportion correct by item block.
+DQ_GRT_CHANCE <- 1 / 8
+dq_grt_long <- grt_X %>%
+  dplyr::mutate(cohort = assign_cohort(SERIAL)) %>%
+  tidyr::pivot_longer(-c(SERIAL, cohort), names_to = "item", values_to = "x") %>%
+  dplyr::filter(!is.na(x)) %>%
+  dplyr::mutate(item_num = as.integer(gsub("\\D", "", item)),
+                block = cut(item_num, c(0, 10, 20, 30, 40, 50, Inf), labels = c("1-10", "11-20", "21-30", "31-40", "41-50", "51-59")))
+dq_grt_person <- dq_grt_long %>%
+  dplyr::group_by(SERIAL, cohort) %>%
+  dplyr::summarise(k = sum(x), n = dplyr::n(), .groups = "drop") %>%
+  dplyr::mutate(acc = k / n,
+                p_above_chance = purrr::map2_dbl(k, n, ~ stats::binom.test(.x, .y, DQ_GRT_CHANCE, alternative = "greater")$p.value)) %>%
+  dplyr::left_join(tibble::tibble(SERIAL = grt_X$SERIAL[grt_rows_any], Zh = mirt::personfit(grt_mod_1pl)$Zh), by = "SERIAL")
+dq_grt_summary <- dq_grt_person %>%
+  dplyr::group_by(cohort) %>%
+  dplyr::summarise(n_persons = dplyr::n(), median_items = stats::median(n), mean_accuracy = mean(acc),
+                   prop_at_or_below_chance = mean(acc <= DQ_GRT_CHANCE),
+                   prop_not_above_chance = mean(p_above_chance >= 0.05),
+                   prop_all_wrong = mean(k == 0),
+                   prop_Zh_below_minus2 = mean(Zh < -2, na.rm = TRUE), .groups = "drop")
+dq_grt_agree <- dq_grt_long %>%
+  dplyr::group_by(item, cohort) %>% dplyr::summarise(p = mean(x), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = cohort, values_from = p, names_prefix = "p_") %>%
+  dq_item_agreement() %>% dplyr::mutate(task = "GRT", .before = 1)
+dq_grt_block <- dq_grt_long %>%
+  dplyr::group_by(block, cohort) %>%
+  dplyr::summarise(p_correct = mean(x), n_responses = dplyr::n(), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = cohort, values_from = c(p_correct, n_responses))
+
+# PAL: proportion correct per level and failure on the easiest levels.
+dq_pal_summary <- pal_X %>%
+  dplyr::mutate(cohort = assign_cohort(SERIAL)) %>%
+  dplyr::filter(rowSums(!is.na(dplyr::across(dplyr::all_of(pal_level_names)))) > 0) %>%
+  dplyr::group_by(cohort) %>%
+  dplyr::summarise(n_persons = dplyr::n(),
+                   dplyr::across(dplyr::all_of(pal_level_names), ~ mean(.x, na.rm = TRUE), .names = "mean_{.col}"),
+                   prop_L1_zero = mean(L1 == 0, na.rm = TRUE),
+                   prop_L1_L2_zero = mean(L1 == 0 & L2 == 0, na.rm = TRUE), .groups = "drop")
+
+# CI: accuracy per section and agreement of item difficulties between cohorts.
+dq_ci <- ci_long %>% dplyr::mutate(cohort = assign_cohort(SERIAL))
+dq_ci_summary <- dq_ci %>%
+  dplyr::group_by(SERIAL, cohort, section) %>%
+  dplyr::summarise(acc = mean(GR, na.rm = TRUE), k = sum(GR, na.rm = TRUE), .groups = "drop") %>%
+  dplyr::group_by(cohort, section) %>%
+  dplyr::summarise(n_persons = dplyr::n(), mean_accuracy = mean(acc), q10_accuracy = stats::quantile(acc, .10),
+                   prop_all_wrong = mean(k == 0), .groups = "drop")
+dq_ci_agree <- dq_ci %>%
+  dplyr::filter(section %in% c("AC", "AD")) %>%
+  dplyr::group_by(item, cohort) %>% dplyr::summarise(p = mean(GR, na.rm = TRUE), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = cohort, values_from = p, names_prefix = "p_") %>%
+  dq_item_agreement() %>% dplyr::mutate(task = "CI", .before = 1)
+
+# SART-ED: omissions, commissions, anticipations (< 150 ms), and Go accuracy
+# in the first vs. second half of the trials.
+dq_sart_summary <- sart_trials %>%
+  dplyr::mutate(cohort = assign_cohort(SERIAL),
+                responded = dplyr::if_else(GoNoGo == 1L, Correct == 1L, Correct == 0L),
+                half = dplyr::if_else(Trial <= stats::median(Trial, na.rm = TRUE), "first", "second")) %>%
+  dplyr::group_by(SERIAL, cohort) %>%
+  dplyr::summarise(
+    n_trials = dplyr::n(),
+    go_omission = mean(Correct[GoNoGo == 1L] == 0L, na.rm = TRUE),
+    nogo_commission = mean(Correct[GoNoGo == 0L] == 0L, na.rm = TRUE),
+    prop_anticipation = mean(responded & !is.na(RT) & RT > 0 & RT < sart_RT_MIN, na.rm = TRUE),
+    median_go_rt = stats::median(RT[GoNoGo == 1L & Correct == 1L & !is.na(RT) & RT > 0], na.rm = TRUE),
+    go_acc_first = mean(Correct[GoNoGo == 1L & half == "first"] == 1L, na.rm = TRUE),
+    go_acc_second = mean(Correct[GoNoGo == 1L & half == "second"] == 1L, na.rm = TRUE), .groups = "drop") %>%
+  dplyr::group_by(cohort) %>%
+  dplyr::summarise(n_persons = dplyr::n(), median_trials = stats::median(n_trials),
+                   mean_go_omission = mean(go_omission), prop_go_omission_gt50 = mean(go_omission > 0.5),
+                   mean_nogo_commission = mean(nogo_commission), prop_nogo_commission_gt90 = mean(nogo_commission > 0.9),
+                   prop_tap_everything = mean(go_omission < 0.05 & nogo_commission > 0.95),
+                   mean_prop_anticipation = mean(prop_anticipation), prop_anticipation_gt10 = mean(prop_anticipation > 0.10),
+                   median_go_rt = stats::median(median_go_rt, na.rm = TRUE),
+                   mean_go_acc_first_half = mean(go_acc_first, na.rm = TRUE),
+                   mean_go_acc_second_half = mean(go_acc_second, na.rm = TRUE), .groups = "drop")
+
+dq_item_agree_table <- dplyr::bind_rows(dq_grt_agree, dq_ci_agree)
+readr::write_csv(dq_grt_summary,      file.path(output_dir, "Results_DataQuality_GRT_ByCohort.csv"))
+readr::write_csv(dq_grt_block,        file.path(output_dir, "Results_DataQuality_GRT_ByItemBlock.csv"))
+readr::write_csv(dq_pal_summary,      file.path(output_dir, "Results_DataQuality_PAL_ByCohort.csv"))
+readr::write_csv(dq_ci_summary,       file.path(output_dir, "Results_DataQuality_CI_ByCohort.csv"))
+readr::write_csv(dq_sart_summary,     file.path(output_dir, "Results_DataQuality_SART_ByCohort.csv"))
+readr::write_csv(dq_item_agree_table, file.path(output_dir, "Results_DataQuality_ItemAgreement.csv"))
+
+# --- 3.8 Participant flow (Supplementary Figure 1) ---------------------------
+# Screening, enrolment and exclusion numbers (enrolled patients without task
+# data, exclusions after clinical review) come from the recruitment log and
+# are entered below. All other counts are taken from the data of this run.
 
 fc_n_stroke_screened <- 589
 fc_n_stroke_enrolled <- 289
@@ -1972,8 +2341,14 @@ if (RUN_INTERCHANGEABILITY) {
 # models are fitted with all other items as anchors; each item is tested by a
 # likelihood-ratio test of freeing its difficulty across groups.
 # Benjamini-Hochberg correction is applied within each scale and grouping
-# variable. Groups with fewer than 30 persons are not tested. The impact of
-# flagged items is evaluated by re-scoring each scale without them.
+# variable. Groups with fewer than 30 persons are not tested. DIF magnitude:
+# for each scale and grouping variable with flagged items, the model is
+# refitted with the flagged items free and all other items as anchors; UIDS
+# is the average unsigned difference between the groups' expected item scores
+# over the focal (second) group's ability estimates (for dichotomous items a
+# difference in the probability of a correct response; Kleinman & Teresi,
+# 2016). The impact of flagged items is evaluated by re-scoring each scale
+# without them.
 
 if (RUN_DIF_ANALYSIS) {
   
@@ -2092,6 +2467,42 @@ if (RUN_DIF_ANALYSIS) {
       .groups = "drop"
     )
   readr::write_csv(dif_summary, file.path(output_dir, "SupplTable07_DIF.csv"))
+
+  dif_effect_size <- function(item_mat, group, flagged, itemtype = "Rasch") {
+    item_mat <- as.data.frame(item_mat)
+    ok <- !is.na(group) & rowSums(!is.na(item_mat)) > 0
+    item_mat <- item_mat[ok, , drop = FALSE]
+    group <- factor(as.character(group[ok]))
+    keep_cols <- vapply(item_mat, function(col) {
+      all(vapply(split(col, group), function(x) length(unique(stats::na.omit(x))) >= 2, logical(1)))
+    }, logical(1))
+    item_mat <- item_mat[, keep_cols, drop = FALSE]
+    flagged <- intersect(flagged, colnames(item_mat))
+    if (length(flagged) == 0) return(NULL)
+    anchors <- setdiff(colnames(item_mat), flagged)
+    mod_es <- mirt::multipleGroup(item_mat, model = 1, group = group, itemtype = itemtype,
+                                  invariance = c("free_means", "free_var", anchors),
+                                  SE = FALSE, verbose = FALSE, technical = list(NCYCLES = 500))
+    es <- as.data.frame(mirt::empirical_ES(mod_es, DIF = TRUE, focal_items = match(flagged, colnames(item_mat)), plot = FALSE))
+    es$item <- flagged
+    tibble::as_tibble(es) %>% dplyr::mutate(reference_group = levels(group)[1], focal_group = levels(group)[2])
+  }
+  dif_es_results <- list()
+  for (td in dif_task_defs) {
+    for (gname in names(dif_groupings)) {
+      flagged_here <- dif_table %>%
+        dplyr::filter(Task == td$task, (is.na(Dimension) & is.na(td$dim)) | Dimension %in% td$dim, Grouping == gname, dif_flagged) %>%
+        dplyr::pull(item)
+      if (length(flagged_here) == 0) next
+      es <- tryCatch(dif_effect_size(td$item_mat, dif_groupings[[gname]](td$serial, td$task), flagged_here, itemtype = td$itemtype),
+                     error = function(e) { cat(sprintf("[DIF ES] %s (%s) x %s failed: %s\n", td$task, dplyr::coalesce(td$dim, "-"), gname, conditionMessage(e))); NULL })
+      if (!is.null(es)) dif_es_results[[length(dif_es_results) + 1]] <- dplyr::mutate(es, Task = td$task, Dimension = td$dim, Grouping = gname, .before = 1)
+    }
+  }
+  if (length(dif_es_results) > 0) {
+    dif_es_table <- dplyr::bind_rows(dif_es_results) %>% dplyr::relocate(item, .after = Grouping)
+    readr::write_csv(dif_es_table, file.path(output_dir, "SupplTable07_DIF_EffectSizes.csv"))
+  }
   
   n_flagged <- sum(dif_table$dif_flagged, na.rm = TRUE)
   cat(sprintf("\n[DIF] Done. %d item x grouping tests completed; %d flagged after BH correction (p_adj < .05, within each Task x Dimension x Grouping combination). See SupplTable07_DIF_ItemLevel.csv (per item) and SupplTable07_DIF.csv (per combination).\n",
@@ -2201,9 +2612,10 @@ if (RUN_DIF_ANALYSIS) {
 # =============================================================================
 # 6. STANDARD ERROR OF MEASUREMENT (Supplementary Table 2)
 # =============================================================================
-# Cross-sectional SEM = SD x sqrt(1 - reliability), reported in SD units.
-# Split-half reliabilities are computed with the parcels in Section 2. The
-# smallest detectable change requires retest data and is not estimated.
+# Cross-sectional SEM = SD x sqrt(1 - reliability), and provisional 95%
+# minimal detectable change MDC95 = 1.96 x sqrt(2) x SEM, both also in SD
+# units. Split-half reliabilities are computed with the parcels in Section 2.
+# A proper smallest detectable change requires retest data.
 
 sem_specs <- list(
   list(label = "Reasoning (GRT)",                    col = "theta_GRT",           rel = grt_reliability_sb),
@@ -2218,10 +2630,11 @@ sem_table <- purrr::map_dfr(sem_specs, function(sp) {
   x <- master_theta[[sp$col]]
   sdx <- stats::sd(x, na.rm = TRUE)
   tibble::tibble(score = sp$label, N = sum(is.finite(x)), SD = sdx, reliability_split_half = sp$rel,
-                 SEM = sdx * sqrt(1 - sp$rel), SEM_in_SD_units = sqrt(1 - sp$rel))
+                 SEM = sdx * sqrt(1 - sp$rel), SEM_in_SD_units = sqrt(1 - sp$rel),
+                 MDC95 = 1.96 * sqrt(2) * sdx * sqrt(1 - sp$rel), MDC95_in_SD_units = 1.96 * sqrt(2) * sqrt(1 - sp$rel))
 })
 readr::write_csv(sem_table, file.path(output_dir, "SupplTable02_SEM.csv"))
-cat("[SEM] Cross-sectional standard error of measurement (SDC not estimable without retest data):\n"); print(sem_table)
+cat("[SEM] Cross-sectional standard error of measurement and provisional MDC95:\n"); print(sem_table)
 
 # =============================================================================
 # 7. KNOWN-GROUPS VALIDITY AND ROBUSTNESS (Figure 3; Suppl. Tables 9-15)
@@ -2310,7 +2723,7 @@ fig_known_groups <- ggplot() +
 save_npj(fig_known_groups, "Figure3_GroupComparison_Raincloud", height_mm = 14 * 25.4 * k_kg)
 
 # --- 7.2 Latent mean differences (Suppl. Table 10) and control recruitment
-#         phase (Suppl. Table 14) -----------------------------------------------
+#         phase (Suppl. Table 15) -----------------------------------------------
 # EAP scores shrink towards the mean when few items are answered. Group
 # differences are therefore also estimated directly in multiple-group IRT
 # models (item parameters equal across groups; patient latent mean and
@@ -2390,7 +2803,7 @@ phase_table <- purrr::map_dfr(names(phase_scores), function(sc) {
 })
 if (nrow(phase_table) > 0) {
   phase_table$p_holm <- stats::p.adjust(phase_table$p, method = "holm")
-  readr::write_csv(phase_table, file.path(output_dir, "SupplTable14_ControlPhase.csv"))
+  readr::write_csv(phase_table, file.path(output_dir, "SupplTable15_ControlPhase.csv"))
   cat("[Phase] Known-groups comparisons by control recruitment phase (positive g = first-named group higher):\n")
   print(phase_table, n = Inf, width = Inf)
 } else {
@@ -2426,13 +2839,14 @@ for (dim_spec in list(list(label = "DRT-Fam (familiarity-based recognition)", mo
 drt_common_items_table <- dplyr::bind_rows(drt_common_rows)
 if (nrow(drt_common_items_table) > 0) {
   drt_common_items_table$p_holm <- stats::p.adjust(drt_common_items_table$p, method = "holm")
-  readr::write_csv(drt_common_items_table, file.path(output_dir, "SupplTable14_ControlPhase_CommonItems.csv"))
+  readr::write_csv(drt_common_items_table, file.path(output_dir, "SupplTable15_ControlPhase_CommonItems.csv"))
   cat("[DRT common items] Phase comparisons re-scored on items 1-18 only (fixed calibrated parameters; positive g = first-named group higher):\n")
   print(dplyr::select(drt_common_items_table, -common_items), n = Inf, width = Inf)
 }
 
 # --- 7.3 Joint covariate model (Supplementary Table 12) ----------------------
-# Each score is regressed simultaneously on group, age, sex and education;
+# Each score, and the DRT signal detection indices d' and c (Section 7.6), is
+# regressed simultaneously on group, age, sex and education;
 # recruitment phase is added for tasks completed by both control phases
 # (GRT, DRT). Patients are coded 0 on the phase indicator, so the group
 # coefficient compares patients with phase-1 controls. For tasks without
@@ -2475,23 +2889,35 @@ joint_covariate_model <- function(theta, serial, group, task_label, score_label)
   )
 }
 
-joint_covariate_table <- purrr::map_dfr(covariate_tasks, ~ joint_covariate_model(
-  .x$theta, master_theta$SERIAL, master_theta$Group, .x$label, "theta"))
+joint_covariate_table <- dplyr::bind_rows(
+  purrr::map_dfr(covariate_tasks, ~ joint_covariate_model(.x$theta, master_theta$SERIAL, master_theta$Group, .x$label, "theta")),
+  joint_covariate_model(drt_sdt$d_prime,     drt_sdt$SERIAL, drt_sdt$Group, "DRT signal detection", "d' (sensitivity)"),
+  joint_covariate_model(drt_sdt$criterion_c, drt_sdt$SERIAL, drt_sdt$Group, "DRT signal detection", "c (criterion)")
+)
 readr::write_csv(joint_covariate_table, file.path(output_dir, "SupplTable12_JointCovariateModel.csv"))
 cat("[Covariates] Joint covariate model (group, recruitment phase, age, sex, education) written (Supplementary Table 12).\n")
 
 # --- 7.4 Setting-robust checks (Supplementary Table 13) ----------------------
 # Patients were tested supervised on study devices, controls remotely on own
-# devices. Two analyses do not depend on this confound:
+# devices; motor impairment may also slow responses. Analyses addressing
+# setting and motor contributions to mental speed:
 #  (a) Severity gradient within patients (identical setting and device):
 #      Spearman correlations with MoCA and NIHSS, and comparisons of controls
 #      with MoCA-unimpaired and MoCA-impaired patients (and NIHSS 0-3 vs. >= 4).
-#  (b) Setting-independent SART-ED measures: NoGo accuracy (trials without
-#      distractor) and post-error slowing, i.e. mean log RT of the first three
-#      correct Go responses after a commission error minus mean log RT of
-#      correct Go responses after correct trials (participants with >= 2
-#      errors). Post-error slowing is a within-person RT difference, so device
-#      latency and general response speed cancel out.
+#      The correlations of mental speed with MoCA and with NIHSS (reversed)
+#      are compared with Steiger's test (1980, Eq. 15, pooled-r version,
+#      applied to Spearman coefficients) in patients with both scores.
+#  (b) NoGo accuracy (trials without distractor), which does not depend on
+#      response latency. Its p value is Holm-corrected together with a
+#      group comparison of post-error slowing (mean log RT of up to three
+#      correct Go trials after a NoGo error minus that of the other correct Go
+#      trials that follow a correct response). Post-error slowing is no
+#      longer reported in the manuscript (Reviewer 4), but the reported
+#      analysis run included it in this correction, so it is kept here.
+#  (c) Mental speed of patients with a lesion contralateral to their dominant
+#      hand vs. ipsilateral, and vs. all other patients with known handedness
+#      and lesion side (positive g = contralateral slower; responses assumed
+#      with the dominant hand).
 setting_checks <- list()
 holm_tbl <- function(tb) { tb$p_holm <- stats::p.adjust(tb$p, "holm"); tb }
 cmp_row <- function(x, g, lv, label, comparison) {
@@ -2558,15 +2984,48 @@ pes_one <- function(d) {
 }
 pes_scores <- sart_trials %>% dplyr::group_by(SERIAL) %>% dplyr::group_modify(~ { r <- pes_one(.x); if (is.null(r)) tibble::tibble() else r }) %>%
   dplyr::ungroup() %>% dplyr::mutate(Group = assign_group(SERIAL))
-pes_within <- pes_scores %>% dplyr::group_by(Group) %>%
+setting_checks$pes_within <- pes_scores %>% dplyr::group_by(Group) %>%
   dplyr::summarise(n = dplyr::n(), M_pes = mean(pes), SD_pes = stats::sd(pes),
                    t = if (dplyr::n() > 2) unname(stats::t.test(pes)$statistic) else NA_real_,
                    p = if (dplyr::n() > 2) stats::t.test(pes)$p.value else NA_real_, .groups = "drop")
-setting_checks$pes_within <- pes_within
 
 setting_checks$group_tests <- holm_tbl(dplyr::bind_rows(
   cmp_row(nogo_acc$nogo_accuracy, nogo_acc$Group, c("Control", "Patient"), "NoGo accuracy (trials without distractor)", "Controls vs. patients"),
   cmp_row(pes_scores$pes, pes_scores$Group, c("Control", "Patient"), "Post-error slowing (log RT difference)", "Controls vs. patients")))
+
+steiger_z <- function(r_jk, r_jh, r_kh, n) {
+  rbar <- (r_jk + r_jh) / 2
+  psi  <- r_kh * (1 - 2 * rbar^2) - 0.5 * rbar^2 * (1 - 2 * rbar^2 - r_kh^2)
+  cov_z <- psi / (1 - rbar^2)^2
+  z <- (atanh(r_jk) - atanh(r_jh)) * sqrt(n - 3) / sqrt(2 - 2 * cov_z)
+  c(z = z, p = 2 * stats::pnorm(-abs(z)))
+}
+st_ok <- is.finite(pt$theta_SART_MS) & is.finite(pt$MoCA) & is.finite(pt$NIHSS_score)
+st_r_moca  <- stats::cor(pt$theta_SART_MS[st_ok], pt$MoCA[st_ok], method = "spearman")
+st_r_nihss <- stats::cor(pt$theta_SART_MS[st_ok], -pt$NIHSS_score[st_ok], method = "spearman")
+st_r_mn    <- stats::cor(pt$MoCA[st_ok], -pt$NIHSS_score[st_ok], method = "spearman")
+st_res <- steiger_z(st_r_moca, st_r_nihss, st_r_mn, sum(st_ok))
+setting_checks$steiger <- tibble::tibble(
+  comparison = "Mental speed: rho with MoCA vs. rho with NIHSS (reversed)",
+  n = sum(st_ok), rho_MS_MoCA = st_r_moca, rho_MS_NIHSS = st_r_nihss, rho_MoCA_NIHSS = st_r_mn,
+  steiger_z = unname(st_res["z"]), p = unname(st_res["p"]))
+
+lat_dat <- pt %>%
+  dplyr::select(SERIAL, theta_SART_MS) %>%
+  dplyr::left_join(dplyr::select(stroke_aetiology, SERIAL, Hemisphere_clean), by = "SERIAL") %>%
+  dplyr::left_join(dplyr::transmute(df_handedness, SERIAL, handedness = label), by = "SERIAL") %>%
+  dplyr::mutate(laterality = dplyr::case_when(
+    handedness == "Right" & Hemisphere_clean == "Left"  ~ "Contralateral",
+    handedness == "Left"  & Hemisphere_clean == "Right" ~ "Contralateral",
+    handedness == "Right" & Hemisphere_clean == "Right" ~ "Ipsilateral",
+    handedness == "Left"  & Hemisphere_clean == "Left"  ~ "Ipsilateral",
+    handedness == "Ambidextrous" & Hemisphere_clean %in% c("Left", "Right", "Bilateral") ~ "Other",
+    handedness %in% c("Right", "Left") & Hemisphere_clean == "Bilateral" ~ "Other",
+    TRUE ~ NA_character_),
+    laterality_vs_rest = dplyr::if_else(laterality == "Contralateral", "Contralateral", "Other patients"))
+setting_checks$laterality <- dplyr::bind_rows(
+  cmp_row(lat_dat$theta_SART_MS, lat_dat$laterality,         c("Ipsilateral", "Contralateral"),    "Mental speed", "Ipsilateral vs. contralateral lesion (relative to dominant hand)"),
+  cmp_row(lat_dat$theta_SART_MS, lat_dat$laterality_vs_rest, c("Other patients", "Contralateral"), "Mental speed", "All other patients vs. contralateral lesion"))
 
 for (nm in names(setting_checks)) {
   cat(sprintf("\n[Setting checks] %s:\n", nm)); print(setting_checks[[nm]], n = Inf, width = Inf)
@@ -2574,33 +3033,79 @@ for (nm in names(setting_checks)) {
 }
 sart_severity_table <- setting_checks$severity_groups
 sart_setting_table  <- setting_checks$group_tests
+steiger_table       <- setting_checks$steiger
+laterality_table    <- setting_checks$laterality
 
-# --- 7.5 Signal detection analysis of the DRT (Supplementary Table 15) -------
+# --- 7.5 Missing-not-at-random sensitivity analysis (Supplementary Table 14) --
+# Delta adjustment for the tasks most affected by attrition (SART-ED and CI,
+# administered last). Missing scores of analysed patients are multiply imputed
+# (mice, predictive mean matching, m = 50) from MoCA, age, sex, education and
+# the scores of the earlier tasks; imputed values are then shifted down by
+# delta = 0 (missing at random), 0.2, 0.5 and 0.8 SD of the observed
+# total-sample score. Controls keep their observed scores. The control-minus-
+# patient difference is pooled over imputations with Rubin's rules (Welch
+# standard errors); Hedges' g is averaged over imputations.
+mnar_targets <- c(theta_SART_MS = "Mental speed", theta_SART_EI = "External interference control",
+                  theta_CI_resilience = "Internal interference control")
+mnar_deltas <- c(0, 0.2, 0.5, 0.8)
+mnar_m <- 50
+
+mnar_pat <- master_theta %>%
+  dplyr::filter(SERIAL %in% pat_serials) %>%
+  dplyr::select(SERIAL, MoCA, theta_GRT, theta_DRT_Fam, theta_DRT_Recoll, theta_PAL, dplyr::all_of(names(mnar_targets))) %>%
+  dplyr::left_join(dplyr::select(df_age, SERIAL, age), by = "SERIAL") %>%
+  dplyr::left_join(dplyr::select(df_sex, SERIAL, D_Male), by = "SERIAL") %>%
+  dplyr::left_join(dplyr::select(df_edu, SERIAL, D_Abitur), by = "SERIAL")
+mnar_imp <- mice::mice(mnar_pat[, setdiff(names(mnar_pat), "SERIAL")], m = mnar_m, method = "pmm", seed = 20260823, printFlag = FALSE)
+
+pool_rubin <- function(est, se) {
+  m <- length(est); qbar <- mean(est); ubar <- mean(se^2); b <- stats::var(est)
+  tvar <- ubar + (1 + 1 / m) * b
+  dfr <- if (b > 0) (m - 1) * (1 + ubar / ((1 + 1 / m) * b))^2 else Inf
+  c(estimate = qbar, se = sqrt(tvar), df = dfr, p = 2 * stats::pt(-abs(qbar / sqrt(tvar)), dfr))
+}
+hedges_g <- function(x1, x2) {
+  n1 <- length(x1); n2 <- length(x2)
+  sp <- sqrt(((n1 - 1) * stats::var(x1) + (n2 - 1) * stats::var(x2)) / (n1 + n2 - 2))
+  (1 - 3 / (4 * (n1 + n2) - 9)) * (mean(x1) - mean(x2)) / sp
+}
+mnar_table <- purrr::map_dfr(names(mnar_targets), function(tv) {
+  ctrl <- master_theta[[tv]][master_theta$Group == "Control"]; ctrl <- ctrl[is.finite(ctrl)]
+  sd_ref <- stats::sd(master_theta[[tv]], na.rm = TRUE)
+  miss <- !is.finite(mnar_pat[[tv]])
+  obs_g <- hedges_g(ctrl, mnar_pat[[tv]][!miss])
+  purrr::map_dfr(mnar_deltas, function(delta) {
+    per_imp <- purrr::map_dfr(seq_len(mnar_m), function(i) {
+      x <- mice::complete(mnar_imp, i)[[tv]]
+      x[miss] <- x[miss] - delta * sd_ref
+      tibble::tibble(diff = mean(ctrl) - mean(x),
+                     se = sqrt(stats::var(ctrl) / length(ctrl) + stats::var(x) / length(x)),
+                     g = hedges_g(ctrl, x))
+    })
+    pr <- pool_rubin(per_imp$diff, per_imp$se)
+    tibble::tibble(score = mnar_targets[[tv]], delta_SD = delta, n_controls = length(ctrl),
+                   n_patients_observed = sum(!miss), n_patients_imputed = sum(miss),
+                   g_observed_only = obs_g, diff_pooled = pr[["estimate"]], se_pooled = pr[["se"]],
+                   p_pooled = pr[["p"]], g_pooled = mean(per_imp$g))
+  })
+})
+readr::write_csv(mnar_table, file.path(output_dir, "SupplTable14_MNAR_DeltaAdjustment.csv"))
+
+# Bootstrap 95% CIs of the split-half reliabilities (Supplementary Table 2;
+# set up in Section 6). Run here so that the random numbers continue from
+# the seed set by the imputation above.
+for (i in seq_along(boot_pairs)) {
+  ci_vals <- bootstrap_sb_ci(boot_pairs[[i]][[1]], boot_pairs[[i]][[2]])
+  reliability_table$boot_ci_lo[i] <- ci_vals[1]
+  reliability_table$boot_ci_hi[i] <- ci_vals[2]
+}
+readr::write_csv(reliability_table, file.path(output_dir, "SupplTable02_Reliability.csv"))
+
+# --- 7.6 Signal detection analysis of the DRT (Supplementary Table 15) -------
 # Sensitivity (d') and response criterion (c) separate discrimination from
 # response bias. Hits: correct responses on target trials; false alarms:
 # incorrect responses on lure trials. Extreme rates are corrected with the
 # log-linear rule (add 0.5 to counts, 1 to trial numbers; Hautus, 1995).
-
-drt_hits_Fam <- as.matrix(drt_Y_bin_rm[, drt_final_Fam, drop = FALSE])
-drt_hits_Recoll <- as.matrix(drt_Y_bin_rm[, drt_final_Recoll, drop = FALSE])
-
-drt_sdt <- tibble::tibble(
-  SERIAL         = drt_X$SERIAL,
-  n_Fam          = rowSums(!is.na(drt_hits_Fam)),
-  n_hits         = rowSums(!is.na(drt_hits_Fam) & drt_hits_Fam == 1),
-  n_Recoll       = rowSums(!is.na(drt_hits_Recoll)),
-  n_false_alarms = rowSums(!is.na(drt_hits_Recoll) & drt_hits_Recoll == 0)
-) %>%
-  dplyr::filter(n_Fam > 0, n_Recoll > 0) %>%
-  dplyr::mutate(
-    HR_corrected  = (n_hits + 0.5) / (n_Fam + 1),
-    FAR_corrected = (n_false_alarms + 0.5) / (n_Recoll + 1),
-    z_HR          = stats::qnorm(HR_corrected),
-    z_FAR         = stats::qnorm(FAR_corrected),
-    d_prime       = z_HR - z_FAR,
-    criterion_c   = -0.5 * (z_HR + z_FAR),
-    Group         = assign_group(SERIAL)
-  )
 
 drt_gc_dprime    <- compare_groups(drt_sdt$d_prime, drt_sdt$Group)
 drt_gc_criterion <- compare_groups(drt_sdt$criterion_c, drt_sdt$Group)
@@ -2890,7 +3395,9 @@ print(moca_classification_results)
 # Alternatives (Supplementary Table 18): single general factor; six correlated
 # factors (equal loadings per parcel pair, as in the bifactor model); the
 # bifactor model extended by recollection-based discrimination; complete-case
-# refit. Figure 4 is drawn directly as SVG from the standardised solution.
+# refit. A solution is flagged as not admissible when lavaan's post-fit check
+# finds a negative variance or a non-positive-definite latent covariance
+# matrix. Figure 4 is drawn directly as SVG from the standardised solution.
 
 df_master <- purrr::reduce(
   list(grt_parcels, drt_parcels, pal_parcels, sart_parcels, ci_parcels),
@@ -2946,6 +3453,12 @@ model_bifactor <- '
 
 fit_bifactor <- lavaan::cfa(model_bifactor, data = df_cfa, estimator = "MLR", missing = "fiml", std.lv = TRUE)
 
+# Comparison model without the MS-SART residual covariances (listed with the
+# alternative models in Supplementary Table 18).
+model_bifactor_nocov <- gsub("(?m)^\\s*MS_[AB] ~~ SART_[AB]\\s*$", "", model_bifactor, perl = TRUE)
+fit_bifactor_nocov <- tryCatch(lavaan::cfa(model_bifactor_nocov, data = df_cfa, estimator = "MLR", missing = "fiml", std.lv = TRUE),
+                               error = function(e) NULL)
+
 cat("\n[Figure 4] S-1 bifactor model -- fit indices\n")
 fit_idx <- c("cfi.robust", "tli.robust", "rmsea.robust", "rmsea.ci.lower.robust",
              "rmsea.ci.upper.robust", "srmr", "chisq.scaled", "df", "pvalue.scaled")
@@ -2982,7 +3495,8 @@ cfa_fit_row <- function(fit, label) {
     return(tibble::tibble(model = label, N = lavaan::lavInspect(fit, "nobs"), converged = FALSE))
   }
   fm <- lavaan::fitMeasures(fit, c("chisq.scaled", "df", "pvalue.scaled", "cfi.robust", "tli.robust", "rmsea.robust", "srmr", "aic", "bic"))
-  tibble::tibble(model = label, N = lavaan::lavInspect(fit, "nobs"), converged = TRUE, !!!as.list(round(fm, 3)))
+  admissible <- isTRUE(suppressWarnings(lavaan::lavInspect(fit, "post.check")))
+  tibble::tibble(model = label, N = lavaan::lavInspect(fit, "nobs"), converged = TRUE, admissible = admissible, !!!as.list(round(fm, 3)))
 }
 fit_onefactor  <- tryCatch(lavaan::cfa(model_onefactor,  data = df_cfa, estimator = "MLR", missing = "fiml", std.lv = TRUE), error = function(e) NULL)
 fit_correlated <- tryCatch(lavaan::cfa(model_correlated, data = df_cfa, estimator = "MLR", missing = "fiml", std.lv = TRUE), error = function(e) NULL)
@@ -3022,19 +3536,23 @@ if (recoll_converged) {
   ld_cmp <- dplyr::inner_join(ld_rep, ld_recoll, by = c("lhs", "rhs"))
   cat(sprintf("[Figure 4] Largest change in the reported model's standardised loadings after adding recollection-based discrimination: %.3f\n",
               max(abs(ld_cmp$est_rep - ld_cmp$est_recoll), na.rm = TRUE)))
+  recoll_model_table <- dplyr::bind_rows(
+    ss_recoll %>% dplyr::filter((op == "=~" & rhs %in% c("DRT_Recoll_A", "DRT_Recoll_B")) |
+                                  (op == "~~" & lhs %in% c("Recollection", "Familiarity") & rhs %in% c("Recollection", "Familiarity") & lhs != rhs)) %>%
+      dplyr::transmute(parameter = paste(lhs, op, rhs), est_std = est.std, se, pvalue),
+    tibble::tibble(parameter = "Largest change of the reported model's standardised loadings",
+                   est_std = max(abs(ld_cmp$est_rep - ld_cmp$est_recoll), na.rm = TRUE)))
+  readr::write_csv(recoll_model_table, file.path(output_dir, "SupplTable18_RecollectionModel.csv"))
 }
 cfa_alt_table <- dplyr::bind_rows(
   cfa_fit_row(fit_bifactor, "S-1 bifactor (reported)"),
   if (!is.null(fit_bifactor_recoll)) cfa_fit_row(fit_bifactor_recoll, recoll_label) else NULL,
   if (!is.null(fit_onefactor))  cfa_fit_row(fit_onefactor,  "Single general factor") else NULL,
-  if (!is.null(fit_correlated)) cfa_fit_row(fit_correlated, "Six correlated factors") else NULL
+  if (!is.null(fit_correlated)) cfa_fit_row(fit_correlated, "Six correlated factors") else NULL,
+  if (!is.null(fit_bifactor_nocov)) cfa_fit_row(fit_bifactor_nocov, "S-1 bifactor without MS-SART residual covariances") else NULL
 )
 readr::write_csv(cfa_alt_table, file.path(output_dir, "SupplTable18_AlternativeModels.csv"))
 cat("[Figure 4] Alternative structural models:\n"); print(cfa_alt_table, width = Inf)
-if (!is.null(fit_onefactor)) {
-  cfa_lrt <- tryCatch(lavaan::lavTestLRT(fit_onefactor, fit_bifactor), error = function(e) NULL)
-  if (!is.null(cfa_lrt)) { cat("[Figure 4] Scaled chi-square difference test, single factor vs. S-1 bifactor:\n"); print(cfa_lrt) }
-}
 
 fit_bifactor_listwise <- tryCatch(lavaan::cfa(model_bifactor, data = df_cfa, estimator = "MLR", missing = "listwise", std.lv = TRUE),
                                   error = function(e) { cat(sprintf("[Figure 4] Listwise refit failed: %s\n", conditionMessage(e))); NULL })
@@ -3075,7 +3593,7 @@ COL_TEXT        <- "#1a1a2e"
 
 # Drawing units: the 1700-unit-wide canvas is exported at 183 mm, so 1 unit
 # = 0.305 pt. Original sizes are kept where they are already 5-7 pt at that
-# width (loadings 22-23, g 20); smaller labels were raised to 17-19 units
+# width (loadings 22-23, g 20, covariances 20); smaller labels were raised to 17-19 units
 # (5.2-5.8 pt) and the latent ellipses enlarged slightly to hold them.
 W       <- 1700L;  H       <- 580L
 MAN_W   <- 110L;   MAN_H   <- 44L
@@ -3125,7 +3643,7 @@ svg_arrow <- function(x1, y1, x2, y2, col, width=1.6, marker="arrow", label=NULL
   s
 }
 
-svg_cov_arc <- function(x1, y1, rx1, x2, y2, rx2, col, label=NULL, fsize=17, y_offset=18) {
+svg_cov_arc <- function(x1, y1, rx1, x2, y2, rx2, col, label=NULL, fsize=20, y_offset=18) {
   sx  <- x1 + rx1 + ARROW_GAP
   ex  <- x2 - rx2 - ARROW_GAP
   cxc <- (sx + ex) / 2
@@ -3138,7 +3656,7 @@ svg_cov_arc <- function(x1, y1, rx1, x2, y2, rx2, col, label=NULL, fsize=17, y_o
   s
 }
 
-svg_resid_arc <- function(x1, x2, y, col, label="", fsize=17, y_offset=18) {
+svg_resid_arc <- function(x1, x2, y, col, label="", fsize=20, y_offset=18) {
   cy <- y + MAN_H/2 + ARROW_GAP
   cxc <- (x1 + x2) / 2
   cyc <- cy + 65 + abs(x1 - x2)*0.08
@@ -3224,7 +3742,7 @@ for (nm in names(lat_info)) {
   parts <- strsplit(info$label, "\n")[[1]]
   add(sprintf('<ellipse cx="%.1f" cy="%d" rx="%d" ry="%d" fill="%s" stroke="%s" stroke-width="2.0"/>', cx, Y_LAT, LAT_RX, LAT_RY, info$fill, info$stroke))
   line_h <- 20
-  add(sprintf('<text x="%.1f" y="%d" text-anchor="middle" font-family="Arial" font-size="17" font-weight="bold" fill="%s">%s</text>', cx, Y_LAT, info$text, paste0(sprintf('<tspan x="%.1f" dy="%.1f">%s</tspan>', cx, c(-(length(parts) - 1) * line_h / 2 + 6, rep(line_h, length(parts) - 1)), parts), collapse = "")))
+  add(sprintf('<text x="%.1f" y="%d" dy="0.35em" text-anchor="middle" font-family="Arial" font-size="17" font-weight="bold" fill="%s">%s</text>', cx, Y_LAT, info$text, paste0(sprintf('<tspan x="%.1f" dy="%.1f">%s</tspan>', cx, c(-(length(parts) - 1) * line_h / 2, rep(line_h, length(parts) - 1)), parts), collapse = "")))
 }
 
 add("</svg>")
@@ -3233,8 +3751,93 @@ svg_string <- paste(els, collapse = "\n")
 save_npj_svg(svg_string, "Figure4_Bifactor_PathDiagram", width_mm = NPJ_WIDTH_DOUBLE_MM)
 
 # =============================================================================
-# 11. EXPORT OF REPORTED TABLES
+# 11. KEY RESULTS, DRT SENSITIVITY COMPARISON AND EXPORT OF REPORTED TABLES
 # =============================================================================
+# Key results of this run in long format (KeyResults_Summary.csv), written by
+# both DRT modes. Supplementary Table 20 (main run only): the key results of
+# the main analysis next to those of the sensitivity run without the DRT
+# data of the below-chance phase-2 controls, with their difference.
+f_ci <- function(est, lo, hi, d = 2) ifelse(is.na(est), NA_character_,
+                                            ifelse(is.na(lo), sprintf(paste0("%.", d, "f"), est), sprintf(paste0("%.", d, "f [%.", d, "f, %.", d, "f]"), est, lo, hi)))
+f_p <- function(p) ifelse(is.na(p), NA_character_, ifelse(p < 0.001, "< 0.001", sprintf("%.3f", p)))
+
+key_results <- local({
+  kr <- list()
+  add_kr <- function(domain, statistic, est, lo = NA_real_, hi = NA_real_, p = NA_real_, txt = NULL, d = 2) {
+    kr[[length(kr) + 1]] <<- tibble::tibble(domain = domain, statistic = statistic, estimate = est, ci_lo = lo, ci_hi = hi, p = p,
+                                            formatted = if (is.null(txt)) paste0(f_ci(est, lo, hi, d), ifelse(is.na(p), "", paste0(", p = ", f_p(p)))) else txt)
+  }
+  score_lab <- c(`GRT|theta` = "Reasoning", `DRT|Fam` = "Familiarity-based recognition", `DRT|Recoll` = "Recollection-based discrimination",
+                 `PAL|theta` = "Associative memory", `CI|internal_interference` = "Internal interference control",
+                 `SART|external_interference` = "External interference control", `SART|mental_speed` = "Mental speed")
+  lab <- function(task, score) unname(score_lab[paste(task, score, sep = "|")])
+  for (i in seq_len(nrow(effect_size_table))) with(effect_size_table[i, ], add_kr(lab(Task, Score), "N controls / patients", N_ctrl, txt = sprintf("%d / %d", N_ctrl, N_pat), d = 0))
+  add_kr("Familiarity-based recognition", "Items in final pool (k)", length(drt_final_Fam), txt = as.character(length(drt_final_Fam)), d = 0)
+  add_kr("Recollection-based discrimination", "Items in final pool (k)", length(drt_final_Recoll), txt = as.character(length(drt_final_Recoll)), d = 0)
+  rel_lab <- c("GRT" = "Reasoning", "DRT (Fam parcel)" = "Familiarity-based recognition", "DRT (Recoll parcel)" = "Recollection-based discrimination",
+               "PAL" = "Associative memory", "CI" = "Internal interference control", "SART (external interference)" = "External interference control",
+               "SART (mental speed)" = "Mental speed")
+  for (i in seq_len(nrow(reliability_table))) with(reliability_table[i, ], add_kr(rel_lab[[Task]], "Reliability [95% CI]", reliability_sb, boot_ci_lo, boot_ci_hi))
+  for (i in seq_len(nrow(effect_size_table))) with(effect_size_table[i, ], {
+    add_kr(lab(Task, Score), "Hedges' g [95% CI]", g, g_ci_lo, g_ci_hi, p)
+    add_kr(lab(Task, Score), "p (Holm)", p_holm, txt = f_p(p_holm), d = 3)
+  })
+  if (exists("latent_mean_table") && "d_latent" %in% names(latent_mean_table))
+    for (i in seq_len(nrow(latent_mean_table))) with(latent_mean_table[i, ], add_kr(lab(Task, Score), "Latent d [95% CI]", d_latent, d_ci_lo, d_ci_hi, p_latent))
+  jg <- dplyr::filter(joint_covariate_table, term == "GroupPatient")
+  for (i in seq_len(nrow(jg))) add_kr(jg$Task[i], paste0("Group b adjusted", if (jg$Score[i] != "theta") paste0(", ", jg$Score[i]) else ""), jg$estimate[i], p = jg$p[i], d = 3)
+  jp <- dplyr::filter(joint_covariate_table, term == "is_phase2")
+  for (i in seq_len(nrow(jp))) add_kr(jp$Task[i], paste0("Recruitment phase b adjusted", if (jp$Score[i] != "theta") paste0(", ", jp$Score[i]) else ""), jp$estimate[i], p = jp$p[i], d = 3)
+  if (exists("dif_summary")) {
+    ds <- dplyr::filter(dif_summary, Grouping == "Patient_vs_Control")
+    for (i in seq_len(nrow(ds))) add_kr(paste(ds$Task[i], ds$Dimension[i]), "DIF items, patients vs. controls", ds$n_flagged[i],
+                                        txt = sprintf("%d of %d", ds$n_flagged[i], ds$n_items_tested[i]), d = 0)
+  }
+  with(drt_sdt_summary, for (i in seq_along(measure)) add_kr("DRT signal detection", paste0(measure[i], ": Hedges' g [95% CI]"), g[i], g_ci_lo[i], g_ci_hi[i], p[i]))
+  fm <- lavaan::fitMeasures(fit_bifactor, fit_idx)
+  add_kr("S-1 bifactor model", "Chi-square (df)", fm[["chisq.scaled"]], txt = sprintf("%.1f (%d), p = %s", fm[["chisq.scaled"]], as.integer(fm[["df"]]), f_p(fm[["pvalue.scaled"]])), d = 1)
+  add_kr("S-1 bifactor model", "CFI", fm[["cfi.robust"]], d = 3); add_kr("S-1 bifactor model", "TLI", fm[["tli.robust"]], d = 3)
+  add_kr("S-1 bifactor model", "RMSEA [90% CI]", fm[["rmsea.robust"]], fm[["rmsea.ci.lower.robust"]], fm[["rmsea.ci.upper.robust"]], d = 3)
+  add_kr("S-1 bifactor model", "SRMR", fm[["srmr"]], d = 3)
+  ref <- cfa_alt_table[cfa_alt_table$model == "S-1 bifactor (reported)", ]
+  for (i in which(cfa_alt_table$model != "S-1 bifactor (reported)")) {
+    add_kr("Alternative structural models", paste0(cfa_alt_table$model[i], ": delta AIC / delta BIC vs. bifactor"), cfa_alt_table$aic[i] - ref$aic,
+           txt = sprintf("%.1f / %.1f", cfa_alt_table$aic[i] - ref$aic, cfa_alt_table$bic[i] - ref$bic), d = 1)
+    add_kr("Alternative structural models", paste0(cfa_alt_table$model[i], ": CFI / RMSEA / SRMR"), cfa_alt_table$cfi.robust[i],
+           txt = sprintf("%.3f / %.3f / %.3f", cfa_alt_table$cfi.robust[i], cfa_alt_table$rmsea.robust[i], cfa_alt_table$srmr[i]), d = 3)
+  }
+  if (exists("recoll_model_table")) add_kr("Alternative structural models", "Recollection model: largest loading change", recoll_model_table$est_std[nrow(recoll_model_table)], d = 3)
+  add_kr("S-1 bifactor model", "Complete cases: largest loading difference", max(abs(fiml_loadings$difference), na.rm = TRUE), d = 2)
+  for (i in seq_len(nrow(std_loadings))) add_kr("S-1 bifactor loadings", paste(std_loadings$lhs[i], "=~", std_loadings$rhs[i]), std_loadings$est.std[i], d = 2)
+  # Theta correlations (Figure 2; pairwise), ordered by absolute size, then
+  # each domain's correlation with MoCA.
+  cm <- stats::cor(dplyr::select(fig_cor_data, dplyr::all_of(setdiff(unname(fig_cor_labels), "MoCA"))), use = "pairwise.complete.obs")
+  lt <- which(lower.tri(cm), arr.ind = TRUE)
+  cor_pairs <- tibble::tibble(var1 = rownames(cm)[lt[, 1]], var2 = colnames(cm)[lt[, 2]], r = cm[lt]) %>% dplyr::arrange(dplyr::desc(abs(r)))
+  for (j in seq_len(nrow(cor_pairs))) add_kr("Correlations (Figure 2)", paste(cor_pairs$var1[j], "-", cor_pairs$var2[j]), cor_pairs$r[j])
+  cm_moca <- stats::cor(dplyr::select(fig_cor_data, dplyr::all_of(unname(fig_cor_labels))), use = "pairwise.complete.obs")
+  for (v in setdiff(rownames(cm_moca), "MoCA")) add_kr("Correlations with MoCA (Figure 2)", v, cm_moca[v, "MoCA"])
+  dplyr::bind_rows(kr) %>% dplyr::mutate(run = DRT_MODE, pal_rule = "na_contradictory")
+})
+readr::write_csv(key_results, file.path(output_dir, "KeyResults_Summary.csv"))
+
+if (DRT_MODE == "all") {
+  sens_file <- file.path(output_dir_main, sens_dir_name, "KeyResults_Summary.csv")
+  if (file.exists(sens_file)) {
+    sk <- readr::read_csv(sens_file, show_col_types = FALSE)
+    drt_sensitivity_comparison <- key_results %>%
+      dplyr::select(domain, statistic, `Main analysis (all data)` = formatted, est_main = estimate) %>%
+      dplyr::left_join(dplyr::select(sk, domain, statistic, `Sensitivity: without below-chance phase 2 controls` = formatted, est_sens = estimate),
+                       by = c("domain", "statistic")) %>%
+      dplyr::mutate(`Difference (main - excl. below-chance)` = round(est_main - est_sens, 3)) %>%
+      dplyr::select(-est_main, -est_sens)
+    readr::write_csv(drt_sensitivity_comparison, file.path(output_dir, "SupplTable20_DRT_MainVsSensitivity.csv"))
+  } else {
+    cat(sprintf("[Suppl. Table 20] No sensitivity run found at %s -- run the script with DRT_MODE = \"exclude_below_chance\" first.\n", sens_file))
+  }
+}
+
+
 # All reported tables are compiled into one HTML file (readable in Word or a
 # browser) in the order of the manuscript. Tables not computed in a run are
 # listed as skipped.
@@ -3252,14 +3855,14 @@ table_to_html <- function(df, caption) {
   paste0("<h2>", html_escape(caption), "</h2>\n<table>\n", header, "\n", body, "\n</table>\n")
 }
 
-format_for_report <- function(df, digits = 3) {
+format_for_report <- function(df, digits = 4) {
   p_cols <- grep("^p$|^p_|pvalue", names(df), ignore.case = TRUE, value = TRUE)
   df %>%
     dplyr::mutate(dplyr::across(dplyr::where(is.numeric) & !dplyr::any_of(p_cols), ~ round(., digits))) %>%
     dplyr::mutate(dplyr::across(dplyr::any_of(p_cols), ~ ifelse(. < 0.001, "<.001", sprintf(paste0("%.", digits, "f"), .))))
 }
 
-report_table <- function(df_name, caption, digits = 3) {
+report_table <- function(df_name, caption, digits = 4) {
   if (!exists(df_name, inherits = TRUE)) {
     cat(sprintf("[Reporting] SKIPPED (not computed in this run): %s\n", caption))
     return(invisible(NULL))
@@ -3279,37 +3882,60 @@ report_table <- function(df_name, caption, digits = 3) {
   html_tables <<- c(html_tables, table_to_html(df_fmt, caption))
 }
 
+pal_rule_table <- tibble::tibble(rule = "failed level followed by a passed level: failed level set to missing",
+                                 n_participants = pal_n_contradictory)
 report_table("item_allocation_table",       "Table 1: item sets answered by patients (planned-missingness allocation)")
+report_table("hand_lat_desc",               "Results (Sample characteristics): handedness and lesion hemisphere of analysed patients")
 report_table("participant_characteristics", "Supplementary Table 1: participant characteristics")
 report_table("stroke_characteristics",      "Supplementary Table 1: clinical characteristics of patients")
 report_table("sample_size_table",           "Supplementary Table 2: analysed sample sizes by task and group")
 report_table("reliability_table",           "Supplementary Table 2: split-half reliability (Spearman-Brown corrected; bootstrap 95% CI)")
-report_table("sem_table",                   "Supplementary Table 2: cross-sectional standard error of measurement")
+report_table("sem_table",                   "Supplementary Table 2: cross-sectional standard error of measurement and provisional MDC95")
 report_table("completer_results",           "Supplementary Table 3: completers vs. non-completers (analysed patients)")
-report_table("item_fit_full",               "Supplementary Table 4: item difficulty and fit before and after trimming")
+report_table("item_fit_wide",               "Supplementary Table 4: item difficulty and fit before and after trimming")
 report_table("model_comparison_table",      "Supplementary Table 5: IRT model comparisons")
 report_table("rasch_vs_2pl_table",          "Supplementary Table 5: Rasch vs. 2PL -- practical impact")
 report_table("targeting_table",             "Supplementary Table 6: targeting, test information and conditional SE")
 report_table("ld_summary_table",            "Supplementary Table 6: local dependence (Yen's Q3)")
 report_table("ic_summary",                  "Supplementary Table 6: interchangeability of random disjoint item halves")
 report_table("dif_summary",                 "Supplementary Table 7: differential item functioning")
+report_table("dif_es_table",                "Supplementary Table 7: DIF magnitude of flagged items (expected-score differences)")
 report_table("dif_sensitivity_table",       "Supplementary Table 8: DIF sensitivity re-scoring")
+report_table("interference_scores_table",   "Results (Interference scores): CI residualisation and SART-ED distraction effect")
 report_table("effect_size_table",           "Supplementary Table 9: known-groups comparisons")
 report_table("latent_mean_table",           "Supplementary Table 10: latent mean differences (multiple-group IRT)")
 report_table("sart_group_interaction",      "Supplementary Table 11: SART-ED condition x group interaction")
 report_table("joint_covariate_table",       "Supplementary Table 12: joint covariate models")
+report_table("sev_cor",                     "Supplementary Table 13: severity correlations within patients (Spearman)")
 report_table("sart_severity_table",         "Supplementary Table 13: severity gradient within patients")
-report_table("sart_setting_table",          "Supplementary Table 13: setting-independent SART-ED measures")
-report_table("phase_table",                 "Supplementary Table 14: comparisons by control recruitment phase")
-report_table("drt_common_items_table",      "Supplementary Table 14: DRT phase comparisons on common items")
+report_table("sart_setting_table",          "Supplementary Table 13: NoGo accuracy (trials without distractor)")
+report_table("steiger_table",               "Supplementary Table 13: Steiger test, mental speed with MoCA vs. NIHSS")
+report_table("laterality_table",            "Supplementary Table 13: mental speed by lesion side relative to the dominant hand")
+report_table("mnar_table",                  "Supplementary Table 14: missing-not-at-random sensitivity analysis (delta adjustment)")
+report_table("phase_table",                 "Supplementary Table 15: comparisons by control recruitment phase")
+report_table("drt_common_items_table",      "Supplementary Table 15: DRT phase comparisons on common items")
 report_table("drt_sdt_summary",             "Supplementary Table 15: DRT signal detection, controls vs. patients")
 report_table("sdt_phase_table",             "Supplementary Table 15: DRT signal detection by control recruitment phase")
 report_table("fulltask_cor_table",          "Supplementary Table 16: full-task vs. residualised interference scores")
 report_table("moca_classification_results", "Supplementary Table 17: exploratory criterion validity (MoCA)")
 report_table("cfa_alt_table",               "Supplementary Table 18: alternative structural models")
+report_table("recoll_model_table",          "Supplementary Table 18: bifactor model including recollection-based discrimination")
 report_table("fiml_fit_table",              "Supplementary Table 18: complete-case refit of the S-1 bifactor model")
 report_table("fit_table",                   "Figure 4: S-1 bifactor model fit")
 report_table("std_loadings",                "Figure 4: standardised loadings")
+report_table("drt_diag_dprime_summary",     "Supplementary Table 19: DRT d', hit and correct-rejection rates by cohort")
+report_table("drt_diag_pv_cor",             "Supplementary Table 19: DRT agreement of item proportions correct between cohorts")
+report_table("drt_bc_counts",               "Supplementary Table 19: DRT participants per d' band and cohort")
+report_table("drt_bc_rest",                 "Supplementary Table 19: DRT phase-2 below-chance subgroup vs. rest")
+report_table("dq_grt_summary",              "Results (Sample characteristics): data-quality screen, GRT by cohort")
+report_table("dq_grt_block",                "Results (Sample characteristics): data-quality screen, GRT by item block")
+report_table("dq_item_agree_table",         "Results (Sample characteristics): data-quality screen, item-difficulty agreement (GRT, CI)")
+report_table("dq_pal_summary",              "Results (Sample characteristics): data-quality screen, PAL by cohort")
+report_table("dq_ci_summary",               "Results (Sample characteristics): data-quality screen, CI by cohort")
+report_table("dq_sart_summary",             "Results (Sample characteristics): data-quality screen, SART-ED by cohort")
+report_table("pal_rule_table",              "Methods (Data preprocessing): PAL records with a contradictory failed level")
+report_table("drt_mode_table",              "Supplementary Table 20: DRT handling in this run (below-chance phase-2 controls)")
+report_table("drt_sensitivity_comparison",  "Supplementary Table 20: main analysis vs. sensitivity analysis without below-chance phase-2 controls")
 if (length(html_tables) > 0) {
   html_doc <- c(
     "<!DOCTYPE html>", "<html><head><meta charset=\"utf-8\"><title>ORPheoS reporting tables</title>",
